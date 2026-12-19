@@ -106,11 +106,15 @@ def load_candidates(base=None):
     同名ブランドでも運営会社が違えば別行、同一会社の複数ブランドも別行。
     同一とみなせる行同士では URL付き・会社名付きなど情報の多い行を優先して統合する。"""
     base = base or BASE
+    import glob as _glob
     import pipeline  # 関数単体で切り出されても動くよう自己完結させる
     rows = []
     index = {}  # key_brand -> [rowsの添字]（全件走査のO(n^2)をやめる）
-    for fn in ('harvest_result.csv', 'store_count_result.csv', 'candidates.csv',
-               'seeds_f_fcportal2.csv'):
+    # store_count のシャード出力（store_count_result_shard*.csv）も候補に含める
+    _sc = sorted(os.path.basename(p)
+                 for p in _glob.glob(os.path.join(base, 'store_count_result*.csv')))
+    for fn in ('harvest_result.csv',) + tuple(_sc) + (
+            'candidates.csv', 'seeds_f_fcportal2.csv'):
         path = os.path.join(base, fn)
         if not os.path.exists(path):
             continue
