@@ -278,12 +278,16 @@ def run_discovery(data_dir=None, search_fetcher=None, page_fetcher=None,
                   max_queries=MAX_QUERIES_PER_RUN,
                   max_pages_per_query=MAX_PAGES_PER_QUERY,
                   min_score=MIN_SCORE_TO_RECORD, force=False,
-                  max_seconds=240, today=None):
+                  max_seconds=240, today=None, interval_hours=0,
+                  now_ts=None):
     """出典探索を1回分実行し、サマリ dict を返す。
 
     search_fetcher: query -> Bing結果HTML（既定 brand_search.fetch_bing）
     page_fetcher: url -> (本文, HTTPコード)（既定 page_cache.fetch_cached）
     テストではモックを差し替える。実サイト取得は行わない。
+    interval_hours: 0より大きい場合は日次ゲートの代わりに「前回実行から
+    N時間」ゲートにする（2026-12-19 クラウド加速: 供給を止めないため
+    6時間ごとに実働させる）。0（既定）は従来の日次ゲート（PC動作不変）。
     """
     data_dir = data_dir or HERE
     csv_path = os.path.join(data_dir, 'discovered_sources.csv')
@@ -291,10 +295,23 @@ def run_discovery(data_dir=None, search_fetcher=None, page_fetcher=None,
     search_fetcher = search_fetcher or brand_search.fetch_bing
     page_fetcher = page_fetcher or _default_page_fetcher
     today = today or datetime.now().strftime('%Y-%m-%d')
+    now_ts = time.time() if now_ts is None else now_ts
     state = load_state(state_path)
     summary = {'queries': 0, 'candidates': 0, 'added': 0, 'duplicates': 0,
                'low': 0, 'blocked': False, 'skipped_daily': False}
-    if not force and state.get('last_run') == today:
+    if not force and interval_hours and interval_hours > 0:
+        last_ts = 0.0
+        try:
+            last_ts = float(state.get('last_run_ts') or 0)
+        except (TypeError, ValueError):
+            last_ts = 0.0
+        if last_ts and now_ts - last_ts < interval_hours * 3600:
+            summary['skipped_daily'] = True
+            summary['skipped_interval'] = True
+            print(f'出典探索は前回から{interval_hours}時間未満のため'
+                  '省略します。', flush=True)
+            return summary
+    elif not force and state.get('last_run') == today:
         summary['skipped_daily'] = True
         print(f'出典探索は本日分（{today}）を実行済みのため省略します。', flush=True)
         return summary
@@ -369,6 +386,7 @@ def run_discovery(data_dir=None, search_fetcher=None, page_fetcher=None,
               '本日分として記録せず、復旧後に再試行します。', flush=True)
     else:
         state['last_run'] = today
+        state['last_run_ts'] = now_ts
     state['last_summary'] = {k: v for k, v in summary.items()}
     save_state(state, state_path)
     if new_rows:
@@ -391,6 +409,8 @@ def main():
     ap.add_argument('--max-seconds', type=int, default=240)
     ap.add_argument('--min-score', type=int, default=MIN_SCORE_TO_RECORD)
     ap.add_argument('--force', action='store_true', help='本日実行済みでも再実行する')
+    ap.add_argument('--interval-hours', type=float, default=0,
+                    help='0より大きい場合は日次ゲートの代わりに前回からN時間ゲート')
     args = ap.parse_args()
     if os.environ.get('FORM_SALES_OFFLINE') == '1':
         print('オフライン指定のため出典探索は待機（コード3）。', flush=True)
@@ -398,7 +418,8 @@ def main():
     summary = run_discovery(max_queries=args.max_queries,
                             max_pages_per_query=args.max_pages,
                             min_score=args.min_score, force=args.force,
-                            max_seconds=args.max_seconds)
+                            max_seconds=args.max_seconds,
+                            interval_hours=args.interval_hours)
     if summary.get('blocked'):
         sys.exit(3)
     sys.exit(0)
