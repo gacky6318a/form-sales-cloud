@@ -1,0 +1,35 @@
+# フォーム営業 クラウドモード（リスト作成専用）systemd ユニット。
+#
+# 役割: PC版の supervisor.py（再起動）+ watchdog（生存監視）+
+# タスクスケジューラ自動起動を、Linux では systemd が代替する。
+# 送信は行わない（daemon.py --cloud のハードガード）。
+#
+# 導入（ユーザー単位。有効化はまだ行わないこと）:
+#   mkdir -p ~/.config/systemd/user
+#   cp cloud/form-sales-cloud.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   loginctl enable-linger $USER   # ログアウト後も常駐させるために必要
+#   systemctl --user enable --now form-sales-cloud
+# 状態確認: systemctl --user status form-sales-cloud
+# ログ:     journalctl --user -u form-sales-cloud -f
+#           （あわせて form_sales/logs/daemon_YYYYMMDD.log）
+# 停止:     systemctl --user stop form-sales-cloud
+#
+# WorkingDirectory / ExecStart のパスは配置先に合わせて書き換えること。
+
+[Unit]
+Description=Form sales cloud mode (list building only, never sends)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/r-ventures-fc-form-sales/form_sales
+ExecStart=/home/hatch/workspace/r-ventures-fc-form-sales/form_sales/cloud/run_cloud.sh
+Restart=always
+RestartSec=30
+Environment=PYTHONUTF8=1
+Environment=FORM_SALES_CLOUD=1
+
+[Install]
+WantedBy=default.target
