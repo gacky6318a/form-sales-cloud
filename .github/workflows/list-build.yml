@@ -1,0 +1,226 @@
+name: list-build
+
+# フォーム営業 リスト作成（クラウドモード）を回し続けるためのワークフロー。
+# 公開リポジトリ前提の設計:
+# - 送信段は daemon.py --cloud のハードガードで絶対に実行されない。
+# - config/sheet_config.json はリポジトリに置かず、Secrets から実行時に生成する。
+# - data/（事業データ）はコミットしない。actions/cache で実行間に引き継ぎ、
+#   サイクル毎にスナップショットを保存する。
+on:
+  schedule:
+    - cron: '13 */6 * * *'
+  workflow_dispatch:
+  push:
+    # 初回投入（このファイルの push）で1回起動するための経路。
+    paths:
+      - '.github/workflows/list-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: list-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: listbuild-data-restore-${{ github.run_id }}
+          restore-keys: |
+            listbuild-data-
+
+      - name: Generate sheet_config.json from secrets
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: |
+          mkdir -p logs data
+          python3 - <<'PY'
+          import json, os
+          cfg = {"webhook_url": os.environ.get("SHEET_WEBHOOK_URL", ""), "token": os.environ.get("SHEET_TOKEN", "")}
+          with open("config/sheet_config.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, ensure_ascii=False)
+          print("sheet_config.json generated (values not printed)")
+          PY
+
+      - name: Cycle 1 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 1 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 1
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c1
+
+      - name: Cycle 2 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 2 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 2
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c2
+
+      - name: Cycle 3 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 3 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 3
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c3
+
+      - name: Cycle 4 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 4 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 4
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c4
+
+      - name: Cycle 5 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 5 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 5
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c5
+
+      - name: Cycle 6 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 6 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 6
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c6
+
+      - name: Cycle 7 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 7 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 7
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c7
+
+      - name: Cycle 8 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 8 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 8
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c8
+
+      - name: Cycle 9 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 9 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 9
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c9
+
+      - name: Cycle 10 (list building only, never sends)
+        env:
+          FORM_SALES_CLOUD: '1'
+          FORM_SALES_UNATTENDED: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
+        run: |
+          mkdir -p logs data
+          timeout 1800 python3 -u app/daemon.py --cloud --once || echo "cycle 10 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 10
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c10
