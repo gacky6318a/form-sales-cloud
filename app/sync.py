@@ -44,7 +44,10 @@ def collect(now=None, data_dir=None, log_dir=None):
     data = Path(data_dir) if data_dir else DATA
     logs = Path(log_dir) if log_dir else LOGS
     out = []
-    for fn in ('harvest_result.csv', 'store_count_result.csv'):
+    # store_count のシャード出力（store_count_result_shard*.csv）も候補に含める
+    _sc_files = ['store_count_result.csv'] + sorted(
+        p.name for p in data.glob('store_count_result_shard*.csv'))
+    for fn in ('harvest_result.csv',) + tuple(_sc_files):
         for r in read_csv(data / fn):
             name = r.get('会社名', '') or r.get('ブランド名', '')
             if not name:
@@ -56,6 +59,25 @@ def collect(now=None, data_dir=None, log_dir=None):
                         r.get('セグメントA/B', '') or r.get('セグメント', ''),
                         r.get('公式サイトURL', ''), r.get('個別ページURL', '') or r.get('詳細URL', ''),
                         r.get('判定', ''), r.get('備考', ''), r.get('出典', ''), k]))
+    # 要店舗数確認プール（harvest_unknown.csv）も候補タブへ同期する
+    # （2026-12-19 クラウド加速）。従来はこのプールがPCローカルにしか
+    # 存在せず、クラウド側の store_count が処理できなかった。判定は
+    # 集計数式が数える正規名「要店舗数確認」で固定し、キーは
+    # 会社名+出典+個別ページURL で決定的にする（再送してもシート側で
+    # 重複排除される）。クラウド側は inventory_sync が候補タブから
+    # harvest_unknown.csv へ復元して store_count に渡す。
+    for r in read_csv(data / 'harvest_unknown.csv'):
+        name = r.get('会社名', '') or r.get('ブランド名', '')
+        detail = r.get('個別ページURL', '') or r.get('詳細URL', '')
+        if not name or not detail.startswith('http'):
+            continue
+        k = key('unk', name, r.get('出典', ''), detail)
+        out.append(('候補', k, [now, r.get('会社名', ''), r.get('ブランド名', ''),
+                    pipeline.normalize_industry(r.get('業態分類')),
+                    r.get('店舗数', ''), r.get('推定年商万円', ''),
+                    r.get('セグメントA/B', '') or r.get('セグメント', ''),
+                    r.get('公式サイトURL', ''), detail,
+                    '要店舗数確認', r.get('備考', ''), r.get('出典', ''), k]))
     screen_rows = read_csv(data / 'screening_parallel_result.csv')
     for r in screen_rows:
         name = r.get('会社名', '') or r.get('ブランド名', '')
