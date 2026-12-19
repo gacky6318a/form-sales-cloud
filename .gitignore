@@ -1,0 +1,5 @@
+# 公開リポジトリに絶対に含めないもの
+config/sheet_config.json
+data/
+logs/
+__pycache__/
