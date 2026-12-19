@@ -97,6 +97,24 @@ SOURCES = [
     dict(name='比較ネット塾店舗数ランキング', kind='ranking_table', industry='教育・スクール', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3128', pages=1),
     dict(name='比較ネット中古車店舗数ランキング', kind='ranking_table', industry='生活サービス・その他', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3139', pages=1),
     dict(name='比較ネットコンビニ店舗数ランキング', kind='ranking_table', industry='小売・専門店', tier=2, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3144', pages=1),
+    # --- 2026-12-19 ソース強化（検索スニペットで表形式を確認済み・未検証） ---
+    # 比較.netランキング記事の未登録分（同形式: ブランド/店舗数/FC募集/法人/公式HP）
+    dict(name='比較ネットカフェ店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3127', pages=1),
+    dict(name='比較ネット弁当店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3137', pages=1),
+    dict(name='比較ネット買取店舗数ランキング', kind='ranking_table', industry='生活サービス・その他', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3129', pages=1),
+    dict(name='比較ネットコインランドリー店舗数ランキング', kind='ranking_table', industry='生活サービス・その他', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3143', pages=1),
+    # フランチャイズデータバンクの業態別FC比較記事（表: ブランド/店舗数。
+    # 運営法人・公式URLは載らないため後段で補完。店舗数は最初から付く）
+    dict(name='データバンクコインランドリー比較', kind='ranking_table', industry='生活サービス・その他', tier=2, enabled=True, url='https://fc-databank.com/blog/coin-laundry-franchise-ranking-2026.html', pages=1),
+    dict(name='データバンク美容FC比較', kind='ranking_table', industry='美容・サロン', tier=2, enabled=True, url='https://fc-databank.com/blog/beauty-fc-ranking-2026.html', pages=1),
+    dict(name='データバンク塾・教育FC比較', kind='ranking_table', industry='教育・スクール', tier=2, enabled=True, url='https://fc-databank.com/blog/juku-education-fc-ranking-2026.html', pages=1),
+    # Ran-King のジム店舗数ランキング（表: ブランド/運営会社/店舗数。
+    # 大手が多く対象帯は下位のみだが、フィットネス出典が薄いため試験採用）
+    dict(name='RanKingジム店舗数ランキング', kind='ranking_table', industry='フィットネス・健康', tier=2, enabled=True, url='https://ran-king.jp/gym-stores-ranking/', pages=1),
+    # ロケーションズDB全国集計（47都道府県ページの県別店舗数を合算。
+    # 店舗数+業態は付くが公式URL・会社名は付かない。詳細は parse_locationsdb）
+    dict(name='ロケーションズDB全国集計', kind='locationsdb', industry='FCポータル', tier=2, enabled=True,
+         url='https://locationsdb.com/ja/prefectures/{p}', pages=47),
     # ランキング記事の自動発見（同型記事の量産を拾う。ID近傍走査はPC側）
     dict(name='比較ネットランキング記事発見', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True,
          url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3136', pages=1),
@@ -119,6 +137,10 @@ SOURCES = [
     dict(name='比較ネットランキング発見2', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3126', pages=1),
     dict(name='比較ネットランキング発見3', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3133', pages=1),
     dict(name='比較ネットランキング発見4', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3139', pages=1),
+    # 発見の起点を追加（業態の違う記事から相互リンクを辿り未登録記事を拾う）
+    dict(name='比較ネットランキング発見5', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3127', pages=1),
+    dict(name='比較ネットランキング発見6', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3142', pages=1),
+    dict(name='比較ネットランキング発見7', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3129', pages=1),
     # 東京・首都圏・関西 小規模逆集計（美容以外へ拡大、東京2店舗以上）
     dict(name='ホットペッパーグルメ東京逆集計', kind='chain_links', industry='飲食', tier=1, enabled=True, tokyo=True, url='https://www.hotpepper.jp/SA11/', pages='auto', page_fmt='{base}bgn{p}/', detail=True, detail_pat=r'hotpepper\.jp/(?!SA11/)[a-z]{2,4}\d{5,}'),
     dict(name='エキテン東京フィットネス逆集計', kind='chain_links', industry='フィットネス・健康', tier=2, enabled=True, tokyo=True, url='https://www.ekiten.jp/cat_sports/tokyo/', pages='auto', page_fmt='{base}page{p}/', detail=False),
@@ -128,9 +150,18 @@ SOURCES = [
     # PR TIMES キーワード拡大
     dict(name='PRTIMESフランチャイズ', kind='prtimes', industry='FCポータル', tier=1, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E3%83%95%E3%83%A9%E3%83%B3%E3%83%81%E3%83%A3%E3%82%A4%E3%82%BA', pages=5, page_fmt='{base}/page/{p}'),
     dict(name='PRTIMES新ブランド', kind='prtimes', industry='FCポータル', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E6%96%B0%E3%83%96%E3%83%A9%E3%83%B3%E3%83%89%20%E5%87%BA%E5%BA%97', pages=5, page_fmt='{base}/page/{p}'),
+    # PR TIMES 業態別（2026-12-19: 弱い業態に直接当てる。業態ラベル付きで
+    # 収穫するため judge の業態別下限・業界均等枠が正しく効く）
+    dict(name='PRTIMESジム出店', kind='prtimes', industry='フィットネス・健康', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E3%82%B8%E3%83%A0%20%E5%87%BA%E5%BA%97', pages=3, page_fmt='{base}/page/{p}'),
+    dict(name='PRTIMESサロンオープン', kind='prtimes', industry='美容・サロン', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E3%82%B5%E3%83%AD%E3%83%B3%20%E3%82%AA%E3%83%BC%E3%83%97%E3%83%B3', pages=3, page_fmt='{base}/page/{p}'),
+    dict(name='PRTIMES塾開校', kind='prtimes', industry='教育・スクール', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E5%A1%BE%20%E9%96%8B%E6%A0%A1', pages=3, page_fmt='{base}/page/{p}'),
+    dict(name='PRTIMES歯科開院', kind='prtimes', industry='医療・ヘルスケア', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E6%AD%AF%E7%A7%91%20%E9%96%8B%E9%99%A2', pages=3, page_fmt='{base}/page/{p}'),
+    dict(name='PRTIMES調剤薬局出店', kind='prtimes', industry='医療・ヘルスケア', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E8%AA%BF%E5%89%A4%E8%96%AC%E5%B1%80%20%E5%87%BA%E5%BA%97', pages=3, page_fmt='{base}/page/{p}'),
+    dict(name='PRTIMES買取オープン', kind='prtimes', industry='生活サービス・その他', tier=2, enabled=True, url='https://prtimes.jp/main/html/searchrlp/key/%E8%B2%B7%E5%8F%96%20%E3%82%AA%E3%83%BC%E3%83%97%E3%83%B3', pages=3, page_fmt='{base}/page/{p}'),
     # 求人シグナル（加盟開発・店舗開発=本部機能の求人、カード93）
     dict(name='求人加盟開発', kind='job_signal', industry='FCポータル', tier=1, enabled=True, url='https://jp.indeed.com/jobs?q=%E5%8A%A0%E7%9B%9F%E9%96%8B%E7%99%BA', pages=3, page_fmt='{base}&start={p}0'),
     dict(name='求人店舗開発', kind='job_signal', industry='FCポータル', tier=1, enabled=True, url='https://jp.indeed.com/jobs?q=%E5%BA%97%E8%88%97%E9%96%8B%E7%99%BA', pages=3, page_fmt='{base}&start={p}0'),
+    dict(name='求人エリアマネージャー', kind='job_signal', industry='FCポータル', tier=1, enabled=True, url='https://jp.indeed.com/jobs?q=%E3%82%A8%E3%83%AA%E3%82%A2%E3%83%9E%E3%83%8D%E3%83%BC%E3%82%B8%E3%83%A3%E3%83%BC', pages=3, page_fmt='{base}&start={p}0'),
     # 逆引き収穫（導入事例・ブランド一覧）
     dict(name='逆引きFC本部一覧', kind='chain_links', industry='FCポータル', tier=2, enabled=True, url='https://www.fc-hikaku.net/', pages='auto', page_fmt='{base}?page={p}', detail=True, detail_pat=r'fc-hikaku\.net/(?!dokuritsu_kaigyo/)[a-z0-9_/-]+'),
 ]
@@ -146,7 +177,8 @@ PORTAL_HOSTS = ['tabelog.com','hotpepper.jp','gnavi.co.jp','rakuten.co.jp','reto
                 'twitter','x.com','youtube','line.me','fc-hikaku.net','fc-mado.com',
                 'shisetsu-zukan.com','sentaku-navi.com','renovation.or.jp','jerco.or.jp',
                 'iryo-careernavi.com', 'fia.or.jp', 'entrenet.jp', 'web-repo.jp',
-                'fc-kamei.net', 'fc-databank.com', 'prtimes.jp']
+                'fc-kamei.net', 'fc-databank.com', 'prtimes.jp', 'locationsdb.com',
+                'ran-king.jp']
 
 NET_STREAK = {'n': 0}
 LAST_ERR = {'kind': None}
@@ -212,7 +244,8 @@ def judge(industry, stores, tokyo=False):
 
 def extract_detail(page_html):
     """個別ページから店舗数と公式HPリンク候補を取る。"""
-    text = clean(page_html)
+    # カンマ区切り（2,030店舗）を潰さないと「030店舗」に部分一致する
+    text = clean(page_html).replace(',', '').replace('，', '')
     stores = None
     m = re.search(r'(?:全|全国|合計)?\s*(\d{1,4})\s*(?:店舗|店|教室|校|院)', text)
     if m:
@@ -288,14 +321,17 @@ def parse_list(src, page, base_url):
             stores = None
             for i, c in enumerate(cells):
                 if i == 0: continue
-                m = re.fullmatch(r'(?:約|全国に?|全)?\s*(\d{1,4})\s*(?:店舗|店|院|校|教室)?(?:以上)?', c)
+                # 「2,030店」のようなカンマ区切りを潰してから照合する
+                # （潰さないと「030店」の部分一致で誤った店舗数になる）
+                c2 = c.replace(',', '').replace('，', '')
+                m = re.fullmatch(r'(?:約|全国に?|全)?\s*(\d{1,4})\s*(?:店舗|店|院|校|教室|拠点)?(?:以上)?', c2)
                 if m:
                     stores = int(m.group(1)); break
-                m = re.search(r'(\d{1,4})\s*(?:店舗|院)', c)
+                m = re.search(r'(\d{1,4})\s*(?:店舗|院|教室|拠点)', c2)
                 if m:
                     stores = int(m.group(1)); break
             if stores is None: continue
-            brand = cells[1] if len(cells) > 2 and re.fullmatch(r'\d+', cells[0]) else cells[0]
+            brand = cells[1] if len(cells) > 2 and re.fullmatch(r'\d+\s*位?', cells[0]) else cells[0]
             brand = re.split(r'[\s　]', brand)[0].strip()
             if not brand or len(brand) < 2 or len(brand) > 40: continue
             if brand in seen: continue
@@ -335,7 +371,7 @@ INDUSTRY_KEYWORDS = [
     ('フィットネス・健康', ['フィットネス','ジム','ヨガ','ピラティス']),
     ('美容・サロン', ['エステ','ネイル','まつエク','美容','サロン','脱毛']),
     ('教育・スクール', ['塾','スクール','教室','予備校']),
-    ('医療・ヘルスケア', ['整骨','接骨','歯科','クリニック','鍼灸']),
+    ('医療・ヘルスケア', ['整骨','接骨','歯科','クリニック','鍼灸','薬局']),
     ('飲食', ['ラーメン','居酒屋','弁当','ハンバーガー','カフェ','焼肉','寿司','うどん','そば','カレー','飲食']),
     ('小売・専門店', ['コンビニ','スーパー','ドラッグ','小売']),
     ('生活サービス・その他', ['中古車','買取','クリーニング','リフォーム','便利屋','不動産']),
@@ -413,6 +449,122 @@ def parse_pref_chain(page):
         if name and len(name) <= 30:
             out.append((name, int(num)))
     return out
+
+# --- ロケーションズDB（2026-12-19 ソース強化） ---
+# 都道府県ページに「順位 チェーン名 ジャンルラベル N店」の全チェーン
+# ランキングが載る（東京1,137チェーン等）。県別店舗数を47都道府県で
+# 合算すれば全国店舗数が復元できる「ブランド一覧＋店舗数」型。
+# 公式URL・会社名は取れない（ぐるなびと同じ弱点。後段の店舗数確認・
+# スクリーニングで補完する）。県の途中までの合算は過小評価になり
+# 50店舗超チェーンを誤って通すため、emit は全県完了後に限る（main側）。
+LOCATIONSDB_PREFS = ['hokkaido','aomori','iwate','miyagi','akita','yamagata',
+                     'fukushima','ibaraki','tochigi','gunma','saitama','chiba',
+                     'tokyo','kanagawa','niigata','toyama','ishikawa','fukui',
+                     'yamanashi','nagano','gifu','shizuoka','aichi','mie',
+                     'shiga','kyoto','osaka','hyogo','nara','wakayama',
+                     'tottori','shimane','okayama','hiroshima','yamaguchi',
+                     'tokushima','kagawa','ehime','kochi','fukuoka','saga',
+                     'nagasaki','kumamoto','oita','miyazaki','kagoshima',
+                     'okinawa']
+# locationsdb のジャンルラベル → 対象7業態。載っていないラベル
+# （駐車場・銀行・ATM・ガソリンスタンド・パチンコ・ホテル等）は対象外。
+LOCATIONSDB_GENRE_INDUSTRY = {
+    'ラーメン': '飲食', 'カレー': '飲食', 'とんかつ': '飲食',
+    'うどん・そば': '飲食', '寿司': '飲食', 'カフェ': '飲食',
+    'ファミレス': '飲食', 'ファストフード': '飲食', 'スイーツ': '飲食',
+    '丼もの': '飲食', '弁当・惣菜': '飲食', '居酒屋': '飲食',
+    'しゃぶしゃぶ・鍋': '飲食', 'ベーカリー': '飲食', '中華': '飲食',
+    '焼肉': '飲食', '和食': '飲食', 'ステーキ・ハンバーグ': '飲食',
+    'ピザ': '飲食', 'からあげ': '飲食',
+    'ドラッグストア': '小売・専門店', '100均': '小売・専門店',
+    'スーパー': '小売・専門店', 'コンビニ': '小売・専門店',
+    'ホームセンター': '小売・専門店', '書店': '小売・専門店',
+    '調剤薬局': '医療・ヘルスケア',
+    'フィットネス': 'フィットネス・健康',
+    'リサイクルショップ': '生活サービス・その他',
+    '買取': '生活サービス・その他',
+}
+# 名前末尾のジャンルラベルを剥がす候補（長い順に照合）
+_LOCATIONSDB_LABELS = sorted(
+    list(LOCATIONSDB_GENRE_INDUSTRY) + [
+        'シェアサイクル', 'カーシェア', '駐車場', 'ATM', '銀行',
+        'ガソリンスタンド', 'EV充電', 'パチンコ', 'ビジネスホテル',
+        '映画館', '薬局', 'ネットカフェ', 'カラオケ'],
+    key=len, reverse=True)
+
+def parse_locationsdb(page):
+    """都道府県ページ → [(チェーン名, 業態, 県内店舗数)]。
+
+    行テキストは「27 chocoZAP フィットネス 80店」「65 ファーマシィ薬局31」
+    のような形。店舗数の手前までを名前＋ラベルとし、末尾の既知ラベルを
+    剥がして業態を決める。対象業態に寄らない行は返さない。
+    """
+    out, seen = [], set()
+    chunks = ROW_RE.findall(page or '') + LI_RE.findall(page or '')
+    for ch in chunks:
+        t = clean(ch)
+        m = re.search(r'([\d,]{1,7})\s*店', t)
+        if not m:
+            # 「ファーマシィ薬局31」のように「店」が付かない行も拾う
+            m = re.search(r'([\d,]{1,5})\s*$', t)
+            if not m:
+                continue
+        count = int(m.group(1).replace(',', ''))
+        head = t[:m.start()].strip()
+        for _ in range(2):  # 先頭の順位（「30. 30 名称」の二重表記にも対応）
+            head = re.sub(r'^\d{1,4}\s*[.．、]?\s*', '', head)
+        if not head or len(head) > 40 or count <= 0:
+            continue
+        genre = ''
+        for g in _LOCATIONSDB_LABELS:
+            # ラベルは空白区切りの末尾トークンのときだけ剥がす。
+            # 「エニタイムフィットネス」のようにブランド名自体が
+            # ジャンル語で終わるものは名前として残す（業態は推定で拾う）
+            if head.endswith(' ' + g) or head.endswith('　' + g):
+                genre = g
+                head = head[:-(len(g) + 1)].strip()
+                break
+        name = head.strip(' ・|｜')
+        if not name or len(name) < 2 or len(name) > 30:
+            continue
+        if any(w in name for w in SKIP_WORDS):
+            continue
+        industry = LOCATIONSDB_GENRE_INDUSTRY.get(genre) \
+            or infer_industry(t, '')
+        if not industry:
+            continue
+        key = (industry, norm_name(name))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((name, industry, count))
+    return out
+
+def locationsdb_merge(agg, pairs):
+    """県ページの抽出結果を全国集計 dict に足し込む。
+
+    キーは「業態|正規化名」、値は [表示名, 合計店舗数]。県をまたいだ
+    同一チェーンの合算がこの出典の核。
+    """
+    for name, ind, num in pairs:
+        k = f'{ind}|{norm_name(name)}'
+        if k in agg:
+            agg[k][1] += num
+        else:
+            agg[k] = [name, num]
+    return agg
+
+def locationsdb_targets(agg):
+    """集計 dict → 業態別の [(名前, 全国店舗数)]（2〜49店舗のみ）。
+
+    50店舗以上は50店舗除外、1店舗は年商基準に届かないため落とす。
+    """
+    by_ind = {}
+    for k, (name, total) in agg.items():
+        ind = k.split('|', 1)[0]
+        if 2 <= total <= MAX_STORES:
+            by_ind.setdefault(ind, []).append((name, total))
+    return by_ind
 
 def discover_genres(src):
     """起点ページからジャンル一覧URLを自動発見する。"""
@@ -681,6 +833,64 @@ def main():
                 break
             print(f"== {src['name']}（{src['industry']}）==", flush=True)
             src_rows = 0
+            if src['kind'] == 'locationsdb':
+                # 47都道府県を回って県別店舗数を合算し、全県そろってから
+                # 業態別に emit する。途中合算は過小評価で50店舗超を
+                # 誤って通すため、未完了の間は emit しない（状態に残す）。
+                agg = dict(st.get('pref_agg') or {})
+                start_p = int(st.get('pref_next') or 0)
+                completed, failed = True, False
+                for pi in range(start_p, len(LOCATIONSDB_PREFS)):
+                    if not time_left():
+                        st.update(pref_next=pi, pref_agg=agg)
+                        state[src['name']] = st
+                        save_state(state)
+                        completed = False
+                        break
+                    page, err = _fetch_tracked(src['url'].format(p=LOCATIONSDB_PREFS[pi]))
+                    if err:
+                        st.update(pref_next=pi, pref_agg=agg)
+                        state[src['name']] = st
+                        mark_fail(src['name'], st)
+                        failed = True
+                        completed = False
+                        break
+                    pairs = parse_locationsdb(page) if page else []
+                    if pi == 0 and start_p == 0 and not pairs and not agg:
+                        print(f'  !!! {src["name"]} 最初の県で0件。このソースを止めます !!!', flush=True)
+                        st.update(pref_next=pi, pref_agg=agg)
+                        mark_fail(src['name'], st)
+                        failed = True
+                        completed = False
+                        break
+                    locationsdb_merge(agg, pairs)
+                    print(f'  [県{pi + 1}/47] 集計中（現在{len(agg)}チェーン）', flush=True)
+                    if time_left():
+                        time.sleep(0.05)
+                if completed and not failed:
+                    by_ind = locationsdb_targets(agg)
+                    try:
+                        for ind, items in sorted(by_ind.items()):
+                            sub = dict(src, industry=ind)
+                            for name, total in sorted(items, key=lambda x: -x[1]):
+                                src_rows += emit(sub, dict(company='', brand=name,
+                                                           stores=total, url='',
+                                                           detail_url=''))
+                    except (TimeUp, QuotaUp):
+                        # 集計は完了済み。emit の続きは次回（pref_next=47で
+                        # 取得を飛ばして emit から再開する）
+                        st.update(pref_next=len(LOCATIONSDB_PREFS), pref_agg=agg)
+                        state[src['name']] = st
+                        save_state(state)
+                        completed = False
+                    fh.flush(); fh_u.flush()
+                    print(f'  {src["name"]} 終了: {src_rows}件', flush=True)
+                    if completed:
+                        if agg:
+                            mark_done(src['name'], st)
+                        else:
+                            mark_fail(src['name'], st)
+                continue
             if src['kind'] == 'pref_chain':
                 agg = dict(st.get('pref_agg') or {})
                 start_p = int(st.get('pref_next') or 1)
