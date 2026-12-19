@@ -2,9 +2,16 @@
 
 フォーム営業のリスト作成だけを GitHub Actions で回すためのリポジトリ（公開）。
 
-- `.github/workflows/list-build.yml` が6時間ごとに起動し、1回の実行の中で
-  `app/daemon.py --cloud --once`（inventory_sync → discover → harvest →
-  prefetch → store_count → screen）を繰り返し回す。
+- `.github/workflows/list-build.yml` が2時間ごとに起動する。先に
+  `storecount` ジョブが店舗数確認を個別ページURLのハッシュで4シャードに
+  分割して並列実行し（結果は artifact で受け渡し）、続く `build` ジョブが
+  シャード結果を取り込んで `app/daemon.py --cloud --once`
+  （inventory_sync → discover → harvest → prefetch → store_count →
+  screen）を繰り返し回す（2026-12-19 加速対応）。
+- 「要店舗数確認」プールはシートの候補タブ経由で受け渡す: PC側の sync が
+  `harvest_unknown.csv` を候補タブへ同期し、クラウドの inventory_sync が
+  候補タブから `harvest_unknown.csv` へ復元する（処理済みURLは除外、
+  冪等）。シートへの書き込みは build ジョブの sync だけが行う。
 - **送信は絶対にしない。** クラウドモードでは送信段が段一覧から除外され、
   ハードガードと `_send_enabled()` の常時 False で多重に止めてある。
   あわせてこのリポジトリの `config/send_config.json` は `enabled: false`
