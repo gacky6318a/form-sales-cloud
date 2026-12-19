@@ -64,6 +64,10 @@ SCREEN_FIELDS = ['会社名', 'ブランド名', '運営会社名', 'セグメ�
                  'フォーム種別', 'reCAPTCHA', '営業お断り検出', '自動判定',
                  '備考', '出典']
 SHEET_TAB = '送信リスト'
+CANDIDATE_TAB = '候補'
+UNKNOWN_FIELDS = ['会社名', 'ブランド名', '業態分類', '店舗数', '推定年商万円',
+                  'セグメントA/B', '公式サイトURL', '判定', '備考', '出典',
+                  '個別ページURL']
 
 
 def write_error_record(exc):
@@ -168,6 +172,107 @@ def parse_sheet_rows(rows):
         out.append({'会社名': company, 'フォームURL': form_url,
                     'セグメント': _norm_segment(cell('セグメント'))})
     return out
+
+
+def parse_candidate_rows(rows):
+    """シート「候補」タブ全行 → 要店舗数確認の行だけを dict で返す。
+
+    列は sync.py の候補書式 [日時, 会社名, ブランド名, 業態分類, 店舗数,
+    推定年商万円, セグメント, 公式サイトURL, 個別ページURL, 判定, 備考,
+    出典, キー]。ヘッダ行（会社名・判定を含む行）があれば列名で対応付ける。
+    個別ページURLが無い行・判定が要店舗数確認でない行は対象外
+    （対象候補は harvest_result/store_count_result 経由で既に流れている）。
+    """
+    if not rows:
+        return []
+    cols = ['会社名', 'ブランド名', '業態分類', '店舗数', '推定年商万円',
+            'セグメント', '公式サイトURL', '個別ページURL', '判定',
+            '備考', '出典']
+    idx = {name: i + 1 for i, name in enumerate(cols)}
+    body = rows
+    for i, r in enumerate(rows[:3]):
+        cells = [(c or '').strip() for c in r]
+        if '会社名' in cells and '判定' in cells:
+            for name in idx:
+                for alias in (name, 'セグメントA/B' if name == 'セグメント'
+                              else name):
+                    if alias in cells:
+                        idx[name] = cells.index(alias)
+                        break
+            body = rows[i + 1:]
+            break
+    out = []
+    for r in body:
+        def cell(name):
+            j = idx[name]
+            return ((r[j] if j < len(r) else '') or '').strip()
+        if not cell('判定').startswith('要店舗数確認'):
+            continue
+        detail = cell('個別ページURL')
+        if not detail.startswith('http'):
+            continue
+        if not cell('会社名') and not cell('ブランド名'):
+            continue
+        out.append({'会社名': cell('会社名'), 'ブランド名': cell('ブランド名'),
+                    '業態分類': cell('業態分類'), '店舗数': cell('店舗数'),
+                    '推定年商万円': cell('推定年商万円'),
+                    'セグメントA/B': cell('セグメント'),
+                    '公式サイトURL': cell('公式サイトURL'),
+                    '判定': '要店舗数確認', '備考': cell('備考'),
+                    '出典': cell('出典'), '個別ページURL': detail})
+    return out
+
+
+def plan_unknown_restore(parsed, data_dir):
+    """復元すべき行を選ぶ（冪等）。
+
+    除外するもの: 既に harvest_unknown.csv にある個別ページURL /
+    store_count が処理済み（結果・除外・取得不可のいずれか）の
+    個別ページURL / 同一シート内に重複する個別ページURL。
+    """
+    data_dir = Path(data_dir)
+    have_urls = set()
+    for r in _read_csv(data_dir / 'harvest_unknown.csv'):
+        u = (r.get('個別ページURL') or '').strip()
+        if u:
+            have_urls.add(u)
+    done_urls = set()
+    import glob as _glob
+    for pat in ('store_count_result*.csv', 'store_count_excluded*.csv',
+                'store_count_still_unknown*.csv'):
+        for path in _glob.glob(str(data_dir / pat)):
+            for r in _read_csv(path):
+                u = (r.get('個別ページURL') or '').strip()
+                if u:
+                    done_urls.add(u)
+    picked, seen = [], set()
+    for r in parsed:
+        u = r['個別ページURL']
+        if u in have_urls or u in done_urls or u in seen:
+            continue
+        seen.add(u)
+        picked.append(r)
+    return picked
+
+
+def apply_unknown_restore(picked, data_dir):
+    """harvest_unknown.csv へ追記する。戻り値: 追記件数。"""
+    if not picked:
+        return 0
+    from common import atomic_write_csv
+    data_dir = Path(data_dir)
+    path = data_dir / 'harvest_unknown.csv'
+    existing = _read_csv(path)
+    if path.exists() and path.stat().st_size > 0:
+        with open(path, 'a', newline='', encoding='utf-8-sig') as f:
+            w = csv.DictWriter(f, fieldnames=UNKNOWN_FIELDS,
+                               extrasaction='ignore')
+            w.writerows(picked)
+            f.flush()
+            os.fsync(f.fileno())
+    else:
+        atomic_write_csv(path, UNKNOWN_FIELDS, list(existing) + picked)
+    return len(picked)
 
 
 def collect_exclusions(data_dir, log_dir):
@@ -292,19 +397,28 @@ def apply_import(picked, data_dir, bodies, shorts):
 
 
 def run(fetcher=None, data_dir=None, log_dir=None, base=None,
-        dry_run=False):
+        dry_run=False, candidate_fetcher=None):
     """在庫同期の本体。終了コードを返す。
 
     fetcher: テスト用差し替え（シート全行を返す callable）。
     既定は SheetClient.read_tab('送信リスト')。
+    candidate_fetcher: 候補タブ全行を返す callable。既定（実クライアント
+    使用時）は SheetClient.read_tab('候補') で、要店舗数確認プールを
+    harvest_unknown.csv へ復元する（2026-12-19 クラウド加速: プールは
+    従来PCローカルにしか無く、クラウドの store_count が処理できなかった）。
+    fetcher を差し替えたテスト等では candidate_fetcher が無ければ
+    候補復元は行わない（従来動作）。
     """
     data_dir = Path(data_dir) if data_dir else DATA
     log_dir = Path(log_dir) if log_dir else LOGS
     base = Path(base) if base else BASE
+    client = None
     if fetcher is None:
         from sheet_client import SheetClient
         client = SheetClient()
         fetcher = lambda: client.read_tab(SHEET_TAB)  # noqa: E731
+    if candidate_fetcher is None and client is not None:
+        candidate_fetcher = lambda: client.read_tab(CANDIDATE_TAB)  # noqa: E731
     try:
         rows = fetcher()
     except Exception as e:
@@ -328,6 +442,22 @@ def run(fetcher=None, data_dir=None, log_dir=None, base=None,
     if not dry_run:
         added_screen, added_ready = apply_import(
             picked, data_dir, bodies, shorts)
+    # 要店舗数確認プールの復元（候補タブ → harvest_unknown.csv）。
+    # 失敗しても送信リスト取り込みは成立しているため、ここは独立に
+    # 握って件数だけ state に残す（次周に再試行される）。
+    unknown_restored = 0
+    unknown_error = ''
+    if candidate_fetcher is not None:
+        try:
+            cand_rows = candidate_fetcher()
+            parsed = parse_candidate_rows(cand_rows)
+            plan = plan_unknown_restore(parsed, data_dir)
+            unknown_restored = len(plan) if dry_run else \
+                apply_unknown_restore(plan, data_dir)
+        except Exception as e:
+            unknown_error = f'{type(e).__name__}: {e}'[:200]
+            print(f'在庫同期: 候補プール復元をスキップ（次周再試行）: '
+                  f'{unknown_error}', flush=True)
     state = {
         'updated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'sheet_unique': sheet_unique,
@@ -339,6 +469,10 @@ def run(fetcher=None, data_dir=None, log_dir=None, base=None,
         'imported_last': added_ready,
         'imported_screen_added': added_screen,
         'local_ready_total': len(_read_csv(data_dir / 'targets_ready.csv')),
+        'unknown_restored_last': unknown_restored,
+        'unknown_restore_error': unknown_error,
+        'unknown_pool_total': len(_read_csv(
+            data_dir / 'harvest_unknown.csv')),
     }
     if not dry_run:
         try:
@@ -352,6 +486,10 @@ def run(fetcher=None, data_dir=None, log_dir=None, base=None,
           f"除外（送信不可{counts['unsendable']}・人力{counts['manual']}"
           f"・既存{counts['known']}）/ 今回取り込み{added_ready}社"
           f'（スクリーニング追記{added_screen}社）', flush=True)
+    if candidate_fetcher is not None:
+        print(f'在庫同期: 要店舗数確認プール復元{unknown_restored}件'
+              f"（harvest_unknown 合計{state['unknown_pool_total']}件）",
+              flush=True)
     return 0
 
 
