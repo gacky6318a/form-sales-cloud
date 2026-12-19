@@ -103,8 +103,21 @@ STAGE_ARGS = {
     'store_count': ['--limit', '400'],
     'screen': ['--limit', '400'],
 }
+# クラウドモード専用の拡大値（2026-12-19 加速: 目標リスト+1,000件/日）。
+# PC側は従来値のまま（実機の負荷・体感を変えない）。クラウドは公開
+# リポジトリの Actions で実行時間が無制限のため、1周あたりの処理量を
+# 引き上げ、出典探索も日次→6時間間隔にして供給を止めない。
+STAGE_ARGS_CLOUD = {
+    'discover': ['--max-seconds', '600', '--max-queries', '42',
+                 '--interval-hours', '6'],
+    'harvest': ['--max-seconds', '300'],
+    'prefetch': ['--limit', '3000', '--max-seconds', '600'],
+    'store_count': ['--limit', '2000'],
+    'screen': ['--limit', '2000'],
+}
 STAGE_TIMEOUT_SEC = 15 * 60
 STAGE_TIMEOUTS = {'send': 35*60, 'inventory_sync': 5*60, 'discover': 6*60, 'harvest': 5*60, 'prefetch': 6*60, 'store_count': 15*60, 'screen': 15*60}  # sendはcycle_seconds(1800)+mail確認分
+STAGE_TIMEOUTS_CLOUD = {'send': 35*60, 'inventory_sync': 10*60, 'discover': 12*60, 'harvest': 8*60, 'prefetch': 12*60, 'store_count': 32*60, 'screen': 32*60}
 CYCLE_SLEEP_SEC = 5                 # 周の合間は30秒だけ。流れを止めない
 FAST_CYCLE_SLEEP_SEC = 60        # 仕事が無い周が続くときだけ長めに休む
 FAST_CYCLE_THRESHOLD_SEC = 60
@@ -279,11 +292,21 @@ class Daemon:
             pass  # 同期失敗はキューに残り次回再送される。運用は止めない
 
     # ---------- 段の実行（実プロセス） ----------
+    def stage_args(self, name):
+        """段へ渡す引数。クラウドモードでは拡大値（STAGE_ARGS_CLOUD）。"""
+        table = STAGE_ARGS_CLOUD if self.cloud else STAGE_ARGS
+        return list(table.get(name, []))
+
+    def stage_timeout(self, name):
+        """段のタイムアウト秒。クラウドモードでは拡大値。"""
+        table = STAGE_TIMEOUTS_CLOUD if self.cloud else STAGE_TIMEOUTS
+        return table.get(name, STAGE_TIMEOUT_SEC)
+
     def _run_stage_process(self, name):
         """段を子プロセスで実行し、終了コードを返す。出力は日付別ログへ。"""
         # -u: 出力を即時ログへ。PYTHONIOENCODING: 子プロセスの日本語出力を
         # UTF-8で書かせる（既定のcp932だとログが文字化けして原因が読めない）
-        cmd = [sys.executable, '-u', str(APP / STAGE_FILES[name])] + STAGE_ARGS.get(name, [])
+        cmd = [sys.executable, '-u', str(APP / STAGE_FILES[name])] + self.stage_args(name)
         env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', FORM_SALES_UNATTENDED='1')
         self.log_dir.mkdir(parents=True, exist_ok=True)
         today = datetime.now().strftime('%Y%m%d')
@@ -304,9 +327,9 @@ class Daemon:
                     cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, env=env,
                     start_new_session=not sys.platform.startswith('win'))
                 try:
-                    rc = proc.wait(timeout=STAGE_TIMEOUTS.get(name, STAGE_TIMEOUT_SEC))
+                    rc = proc.wait(timeout=self.stage_timeout(name))
                 except subprocess.TimeoutExpired:
-                    self.log(f'!!! {name} が{STAGE_TIMEOUTS.get(name, STAGE_TIMEOUT_SEC) // 60}分を'
+                    self.log(f'!!! {name} が{self.stage_timeout(name) // 60}分を'
                              f'超えたためプロセスツリーごと強制終了（固まった可能性）')
                     # 子だけkillするとsenderが孤児化して二重送信になる。ツリーごと切る
                     try:
