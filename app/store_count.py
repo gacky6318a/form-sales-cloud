@@ -41,15 +41,77 @@ COUNT_PATS = [
     re.compile(r'全\s*([\d,]{1,6})\s*件'),
     re.compile(r'([\d,]{1,6})\s*件の(?:美容院|美容室|サロン|お店|店舗)'),
     re.compile(r'掲載店舗数[^0-9]{0,10}([\d,]{1,6})'),
+    # ラベル付き表記（「店舗数：25」「店舗数 25店」）と展開表記
+    # （「全国に30店舗を展開」）。汎用パターンより先に当てる
+    # （2026-12-19 抽出率改善）。
+    re.compile(r'店舗数[^0-9]{0,6}([\d,]{1,6})'),
+    re.compile(r'([\d,]{1,6})\s*(?:店舗|店|教室|校|院)(?:を)?(?:展開|出店|運営)'),
     re.compile(r'(?:全|全国|合計)\s*([\d,]{1,6})\s*(?:店舗|店|教室|校|院)'),
     re.compile(r'([\d,]{1,6})\s*(?:店舗|教室|校|院)'),
 ]
 
 NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
 
+# 並列拡大（2026-12-19）: 全体並列数は環境変数 FORM_SALES_STORE_WORKERS
+# （既定16・上限32）。同一ホストへの同時接続は FORM_SALES_STORE_HOST_LIMIT
+# （既定4）で抑え、特定ポータルへの集中によるブロックを避ける。
+import threading as _threading
+_HOST_SEMS = {}
+_HOST_SEMS_LOCK = _threading.Lock()
+
+
+def store_workers():
+    try:
+        n = int(os.environ.get('FORM_SALES_STORE_WORKERS') or 16)
+    except ValueError:
+        n = 16
+    return max(1, min(32, n))
+
+
+def host_limit():
+    try:
+        n = int(os.environ.get('FORM_SALES_STORE_HOST_LIMIT') or 4)
+    except ValueError:
+        n = 4
+    return n
+
+
+def _host_sem(host):
+    lim = host_limit()
+    if lim <= 0:
+        return None
+    with _HOST_SEMS_LOCK:
+        sem = _HOST_SEMS.get(host)
+        if sem is None:
+            sem = _threading.Semaphore(lim)
+            _HOST_SEMS[host] = sem
+        return sem
+
+
+def shard_of(url, shards):
+    """個別ページURL → シャード番号（md5で決定的に分割）。
+    同じURLは必ず同じシャードに入るため、シャード間で二重処理しない。"""
+    import hashlib
+    if shards <= 1:
+        return 0
+    return int(hashlib.md5((url or '').encode('utf-8')).hexdigest(), 16) % shards
+
+
 def fetch(url, meta=None):
     """(本文, ネットエラーか, HTTPコード) を返す。
     403/429/503/5xxは一時的なブロック・障害として再試行対象（確定させない）。"""
+    host = urllib.parse.urlparse(url).netloc.lower()
+    sem = _host_sem(host)
+    if sem is not None:
+        sem.acquire()
+    try:
+        return _fetch_inner(url, meta)
+    finally:
+        if sem is not None:
+            sem.release()
+
+
+def _fetch_inner(url, meta=None):
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import page_cache
@@ -98,11 +160,44 @@ def judge(industry, stores):
         return False, est, seg, f'年商1億未満推定（{stores}店・推定{est}万円）'
     return True, est, seg, ''
 
+def done_detail_urls(data_dir=None):
+    """処理済み個別ページURLの集合。シャード出力
+    （store_count_result_shard*.csv 等）も含めるため、シャード実行の
+    結果をメイン実行が二重処理しない（逆も同じ）。"""
+    import glob as _glob
+    data_dir = data_dir or HERE
+    done = set()
+    for pat in ('store_count_result*.csv', 'store_count_excluded*.csv',
+                'store_count_still_unknown*.csv'):
+        for path in _glob.glob(os.path.join(data_dir, pat)):
+            try:
+                for r in csv.DictReader(open(path, encoding='utf-8-sig')):
+                    u = (r.get('個別ページURL') or '').strip()
+                    if u:
+                        done.add(u)
+            except OSError:
+                pass
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=100,
                     help='1回あたりの処理上限（流れ作業用。0=無制限）')
-    limit = ap.parse_args().limit
+    ap.add_argument('--shard', type=int, default=0,
+                    help='シャード番号（--shards と組で使う。URLハッシュ分割）')
+    ap.add_argument('--shards', type=int, default=1,
+                    help='シャード総数。2以上で出力を store_count_*_shard{i}.csv に分ける')
+    args = ap.parse_args()
+    limit = args.limit
+    shard, shards = args.shard, max(1, args.shards)
+    if not 0 <= shard < shards:
+        print(f'!!! --shard は 0..{shards - 1} で指定してください !!!')
+        sys.exit(1)
+    _suffix = f'_shard{shard}' if shards > 1 else ''
+    out_ok = os.path.join(HERE, f'store_count_result{_suffix}.csv')
+    out_ex = os.path.join(HERE, f'store_count_excluded{_suffix}.csv')
+    out_unk = os.path.join(HERE, f'store_count_still_unknown{_suffix}.csv')
     if not os.path.exists(IN):
         print(f'!!! {IN} がありません。先に収穫（harvest_fixed.py）を実行してください !!!')
         sys.exit(1)
@@ -112,15 +207,11 @@ def main():
         print('!!! 個別ページURL付きの行がありません。旧形式のunknownファイルの可能性があります。'
               '収穫を再実行してください !!!')
         sys.exit(1)
-    done = set()
-    for path in (OUT, OUT_EX, OUT_UNK):
-        if os.path.exists(path):
-            for r in csv.DictReader(open(path, encoding='utf-8-sig')):
-                done.add(r.get('個別ページURL', ''))
+    done = done_detail_urls()
     fields = ['会社名','ブランド名','業態分類','店舗数','推定年商万円','セグメントA/B',
               '公式サイトURL','判定','備考','出典','個別ページURL']
     fhs, ws = {}, {}
-    for key, path in (('ok', OUT), ('ex', OUT_EX), ('unk', OUT_UNK)):
+    for key, path in (('ok', out_ok), ('ex', out_ex), ('unk', out_unk)):
         fhs[key] = open(path, 'a', newline='', encoding='utf-8-sig')
         ws[key] = csv.DictWriter(fhs[key], fieldnames=fields, extrasaction='ignore')
         if os.path.getsize(path) == 0:
@@ -128,7 +219,14 @@ def main():
     total = {'ok': 0, 'ex': 0, 'unk': 0}
     tried = got = 0
     todo_all = [r for r in rows if r['個別ページURL'] not in done]
-    _state_path = os.path.join(HERE, 'store_count_state.json')
+    if shards > 1:
+        _before = len(todo_all)
+        todo_all = [r for r in todo_all
+                    if shard_of(r['個別ページURL'], shards) == shard]
+        print(f'シャード {shard}/{shards}: 担当{_before}件中{len(todo_all)}件',
+              flush=True)
+    _state_path = os.path.join(
+        HERE, f'store_count_state{_suffix}.json')
     try:
         import json as _json
         _offset = int(_json.load(open(_state_path, encoding='utf-8')).get('offset', 0))
@@ -160,7 +258,7 @@ def main():
     # キャッシュ済みが飢餓しないようにする）。進捗があればコード0で
     # 次周へ、進捗ゼロで接続エラーだけならコード3で待機する。
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as _ex:
+    with ThreadPoolExecutor(max_workers=store_workers()) as _ex:
         _fetched = list(_ex.map(lambda r: fetch(
             r['個別ページURL'],
             meta={'source': r.get('出典', ''), 'industry': r.get('業態分類', ''),
