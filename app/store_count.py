@@ -161,14 +161,17 @@ def judge(industry, stores):
     return True, est, seg, ''
 
 def done_detail_urls(data_dir=None):
-    """処理済み個別ページURLの集合。シャード出力
-    （store_count_result_shard*.csv 等）も含めるため、シャード実行の
-    結果をメイン実行が二重処理しない（逆も同じ）。"""
+    """処理済み（終端）個別ページURLの集合 = 結果・除外のみ。
+    取得不可（still_unknown）は終端に含めない。再試行は
+    unknown_retry_counts と MAX_UNKNOWN_RETRIES で管理する
+    （旧仕様は still_unknown 入りした時点で終端扱いとなり、抽出
+    パターンを改善しても二度と当たらず凍結していた。2026-12-20）。
+    シャード出力（store_count_result_shard*.csv 等）も含めるため、
+    シャード実行の結果をメイン実行が二重処理しない（逆も同じ）。"""
     import glob as _glob
     data_dir = data_dir or HERE
     done = set()
-    for pat in ('store_count_result*.csv', 'store_count_excluded*.csv',
-                'store_count_still_unknown*.csv'):
+    for pat in ('store_count_result*.csv', 'store_count_excluded*.csv'):
         for path in _glob.glob(os.path.join(data_dir, pat)):
             try:
                 for r in csv.DictReader(open(path, encoding='utf-8-sig')):
@@ -178,6 +181,68 @@ def done_detail_urls(data_dir=None):
             except OSError:
                 pass
     return done
+
+
+MAX_UNKNOWN_RETRIES = 3  # 取得不可の再試行上限。これに達したURLは終端
+
+
+def unknown_retry_counts(data_dir=None):
+    """取得不可（still_unknown）のURL別失敗回数を返す。
+    正本は still_unknown*.csv の行数（失敗のたびに1行追記される）。
+    store_count_state*.json の unknown_retries と突き合わせて大きい方を
+    採る（状態ファイルが欠けてもCSVから復元でき、逆も同じ）。"""
+    import glob as _glob
+    import json as _json
+    data_dir = data_dir or HERE
+    counts = {}
+    for path in _glob.glob(os.path.join(data_dir,
+                                        'store_count_still_unknown*.csv')):
+        try:
+            for r in csv.DictReader(open(path, encoding='utf-8-sig')):
+                u = (r.get('個別ページURL') or '').strip()
+                if u:
+                    counts[u] = counts.get(u, 0) + 1
+        except OSError:
+            pass
+    for path in _glob.glob(os.path.join(data_dir, 'store_count_state*.json')):
+        try:
+            st = _json.load(open(path, encoding='utf-8'))
+            for u, n in (st.get('unknown_retries') or {}).items():
+                try:
+                    counts[u] = max(counts.get(u, 0), int(n))
+                except (TypeError, ValueError):
+                    pass
+        except (OSError, ValueError):
+            pass
+    return counts
+
+
+def terminal_unknown_urls(data_dir=None):
+    """再試行上限に達して終端になった取得不可URLの集合。"""
+    return {u for u, n in unknown_retry_counts(data_dir).items()
+            if n >= MAX_UNKNOWN_RETRIES}
+
+
+def _save_store_state(path, offset=None, retries=None):
+    """store_count_state*.json を既存キーを保ったまま更新する。"""
+    import json as _json
+    st = {}
+    try:
+        st = _json.load(open(path, encoding='utf-8'))
+        if not isinstance(st, dict):
+            st = {}
+    except Exception:
+        st = {}
+    if offset is not None:
+        st['offset'] = offset
+    if retries is not None:
+        st['unknown_retries'] = retries
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from common import atomic_write_json as _awj
+        _awj(path, st)
+    except Exception:
+        pass
 
 
 def main():
@@ -208,6 +273,9 @@ def main():
               '収穫を再実行してください !!!')
         sys.exit(1)
     done = done_detail_urls()
+    # 取得不可は終端にせず、失敗回数が上限未満なら再試行対象に戻す
+    retries = unknown_retry_counts()
+    terminal = terminal_unknown_urls()
     fields = ['会社名','ブランド名','業態分類','店舗数','推定年商万円','セグメントA/B',
               '公式サイトURL','判定','備考','出典','個別ページURL']
     fhs, ws = {}, {}
@@ -218,7 +286,8 @@ def main():
             ws[key].writeheader()
     total = {'ok': 0, 'ex': 0, 'unk': 0}
     tried = got = 0
-    todo_all = [r for r in rows if r['個別ページURL'] not in done]
+    todo_all = [r for r in rows if r['個別ページURL'] not in done
+                and r['個別ページURL'] not in terminal]
     if shards > 1:
         _before = len(todo_all)
         todo_all = [r for r in todo_all
@@ -250,7 +319,10 @@ def main():
     else:
         todo = todo_all
     print(f'店舗数確認: 残り{len(todo_all)}件中 今回{len(todo)}件'
-          f'（処理済みスキップ{len(rows)-len(todo_all)}件）', flush=True)
+          f'（処理済みスキップ{len(rows)-len(todo_all)}件'
+          + (f'・取得不可の再試行上限到達で終端{len(terminal)}件'
+             if terminal else '')
+          + '）', flush=True)
     net_errors = 0
     # 個別ページ取得を並列化（逐次+sleep1.5が律速だった）。
     # wifi断中はキャッシュ済みだけが成功する。成功分を先に処理し、
@@ -288,6 +360,10 @@ def main():
             rec['公式サイトURL'] = official
         if stores is None:
             rec['判定'] = '店舗数取得不可'
+            retries[url] = retries.get(url, 0) + 1
+            rec['備考'] = ((rec.get('備考') or '')
+                          + f' 取得不可{retries[url]}回目'
+                            f'（上限{MAX_UNKNOWN_RETRIES}回）').strip()
             ws['unk'].writerow(rec); total['unk'] += 1
         else:
             got += 1
@@ -307,17 +383,14 @@ def main():
         if tried == 20 and got == 0:
             print('!!! 最初の20件で店舗数が1件も取れません。ページ構造変化かブロックの可能性。'
                   'この周は止めて次段へ進みます（次周は次の20件から） !!!', flush=True)
-            try:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                from common import atomic_write_json as _awj
-                _awj(_state_path, {'offset': _offset + 20})
-            except Exception:
-                pass
+            _save_store_state(_state_path, offset=_offset + 20,
+                              retries=retries)
             for fh in fhs.values():
                 fh.close()
             sys.exit(3)
     for fh in fhs.values():
         fh.close()
+    _save_store_state(_state_path, retries=retries)
     rest = len(todo_all) - len(todo)
     print(f'この周完了。対象候補{total["ok"]}件 / 除外{total["ex"]}件 / 取得不可{total["unk"]}件。'
           + (f'残り{rest}件は次の周で続きから処理します。' if rest else '全件処理済み。'))
