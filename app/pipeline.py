@@ -406,6 +406,26 @@ def compute_stats(data_dir, log_dir=None, now=None):
         return out
 
     cand = uniq(cand_rows)
+    # 店舗数不明プールの内訳（2026-12-20）: URL付き未処理（store_count の
+    # 処理対象。取得不可の再試行中も含む）と URLなし（store_count では
+    # 処理できない）に分ける。プール総数だけでは「あと何件捌けるか」が
+    # 読めなかったため。
+    import glob as _glob
+    _sc_done = set()
+    for _pat in ('store_count_result*.csv', 'store_count_excluded*.csv'):
+        for _p in _glob.glob(str(data_dir / _pat)):
+            for _r in _read_csv(Path(_p)):
+                _u = (_r.get('個別ページURL') or '').strip()
+                if _u:
+                    _sc_done.add(_u)
+    _unk_u = uniq(unknown_rows)
+    pool_url_pending = sum(
+        1 for r in _unk_u
+        if (r.get('個別ページURL') or '').startswith('http')
+        and (r.get('個別ページURL') or '').strip() not in _sc_done)
+    pool_no_url = sum(
+        1 for r in _unk_u
+        if not (r.get('個別ページURL') or '').startswith('http'))
     screen_u = uniq(screen_rows)
     ready_u = uniq(ready_rows)
     sendable = [r for r in screen_u
@@ -441,6 +461,8 @@ def compute_stats(data_dir, log_dir=None, now=None):
     return {
         '候補総数': len(cand),
         '候補（店舗数不明・後回し）': len(uniq(unknown_rows)),
+        '店舗数不明プール（URL付き未処理）': pool_url_pending,
+        '店舗数不明プール（URLなし）': pool_no_url,
         '公式URL＋店舗数付き候補': sum(
             1 for r in cand
             if (r.get('公式サイトURL') or '').strip()
@@ -498,7 +520,10 @@ def stats_lines(stats):
         _recent('当日', stats['当日']),
         f"候補{stats['候補総数']}（公式URL＋店舗数付き"
         f"{stats['公式URL＋店舗数付き候補']}）/ 店舗数不明・後回し"
-        f"{stats['候補（店舗数不明・後回し）']}",
+        f"{stats['候補（店舗数不明・後回し）']}"
+        + (f"（URL付き未処理{stats['店舗数不明プール（URL付き未処理）']}"
+           f"・URLなし{stats['店舗数不明プール（URLなし）']}）"
+           if '店舗数不明プール（URL付き未処理）' in stats else ''),
         f"スクリーニング{stats['スクリーニング済み']} / 送信可能"
         f"{stats['スクリーニング送信可能']} / 送信リスト{stats['送信リスト']}"
         f" / 歩留まり{stats['歩留まり']:.1%}",
