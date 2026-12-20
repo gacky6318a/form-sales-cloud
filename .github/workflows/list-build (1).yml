@@ -1,0 +1,213 @@
+name: list-build
+
+# フォーム営業 リスト作成（クラウドモード）を回し続けるためのワークフロー。
+# 公開リポジトリ前提の設計:
+# - 送信段は daemon.py --cloud のハードガードで絶対に実行されない。
+# - config/sheet_config.json はリポジトリに置かず、Secrets から実行時に生成する。
+# - data/（事業データ）はコミットしない。actions/cache で実行間に引き継ぎ、
+#   サイクル毎にスナップショットを保存する。
+#
+# 2026-12-19 加速（目標: 送信リスト +1,000件/日）:
+# - 起動間隔を6時間→2時間に短縮（公開リポジトリは実行時間無制限）。
+# - storecount ジョブを新設し、店舗数確認を個別ページURLのハッシュで
+#   4シャードに分割して並列実行する。各シャードは担当URLだけを処理し
+#   （store_count.py --shard/--shards）、結果CSVを artifact で build
+#   ジョブへ渡す。build 側はシャード出力を data/ に取り込んでから
+#   通常サイクルを回すため、二重処理は store_count の処理済み判定
+#   （シャード出力も含む）で防がれる。
+# - シートへの書き込みは build ジョブの sync だけが行う（シャードは
+#   シートへ書かない）。同時書き込み競合は起きない。
+on:
+  schedule:
+    - cron: '13 */2 * * *'
+  workflow_dispatch:
+  push:
+    # 初回投入（このファイルの push）で1回起動するための経路。
+    paths:
+      - '.github/workflows/list-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  storecount:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    concurrency:
+      group: list-build-shard-${{ matrix.shard }}
+      cancel-in-progress: false
+    env:
+      FORM_SALES_CLOUD: '1'
+      FORM_SALES_UNATTENDED: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore data cache (read-only snapshot)
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: listbuild-data-restore-${{ github.run_id }}-shard${{ matrix.shard }}
+          restore-keys: |
+            listbuild-data-
+
+      - name: Generate sheet_config.json from secrets
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: |
+          mkdir -p logs data
+          python3 - <<'PY'
+          import json, os
+          cfg = {"webhook_url": os.environ.get("SHEET_WEBHOOK_URL", ""), "token": os.environ.get("SHEET_TOKEN", "")}
+          with open("config/sheet_config.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, ensure_ascii=False)
+          print("sheet_config.json generated (values not printed)")
+          PY
+
+      - name: Restore unknown pool from sheet (inventory_sync)
+        run: |
+          mkdir -p logs data
+          timeout 600 python3 -u app/inventory_sync.py || echo "inventory_sync exited with code $? (pool restore is retried next run)"
+
+      - name: Store count shard ${{ matrix.shard }}
+        run: |
+          mkdir -p logs data
+          timeout 1500 python3 -u app/store_count.py --shard ${{ matrix.shard }} --shards 4 --limit 2000 || echo "store_count shard exited with code $? (partial results are still uploaded)"
+
+      - name: Collect shard outputs
+        if: always()
+        run: |
+          mkdir -p shard-out
+          cp data/store_count_result_shard${{ matrix.shard }}.csv shard-out/ 2>/dev/null || true
+          cp data/store_count_excluded_shard${{ matrix.shard }}.csv shard-out/ 2>/dev/null || true
+          cp data/store_count_still_unknown_shard${{ matrix.shard }}.csv shard-out/ 2>/dev/null || true
+          ls -la shard-out/ || true
+
+      - name: Upload shard outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: shard-out/
+          retention-days: 1
+          if-no-files-found: warn
+
+  build:
+    needs: storecount
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    concurrency:
+      group: list-build
+      cancel-in-progress: false
+    env:
+      FORM_SALES_CLOUD: '1'
+      FORM_SALES_UNATTENDED: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: listbuild-data-restore-${{ github.run_id }}
+          restore-keys: |
+            listbuild-data-
+
+      - name: Download shard outputs into data/
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          merge-multiple: true
+          path: data
+
+      - name: Generate sheet_config.json from secrets
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: |
+          mkdir -p logs data
+          python3 - <<'PY'
+          import json, os
+          cfg = {"webhook_url": os.environ.get("SHEET_WEBHOOK_URL", ""), "token": os.environ.get("SHEET_TOKEN", "")}
+          with open("config/sheet_config.json", "w", encoding="utf-8") as f:
+              json.dump(cfg, f, ensure_ascii=False)
+          print("sheet_config.json generated (values not printed)")
+          PY
+
+      - name: Cycle 1 (list building only, never sends)
+        run: |
+          mkdir -p logs data
+          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 1 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 1
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c1
+
+      - name: Cycle 2 (list building only, never sends)
+        run: |
+          mkdir -p logs data
+          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 2 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 2
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c2
+
+      - name: Cycle 3 (list building only, never sends)
+        run: |
+          mkdir -p logs data
+          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 3 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 3
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c3
+
+      - name: Cycle 4 (list building only, never sends)
+        run: |
+          mkdir -p logs data
+          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 4 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 4
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c4
+
+      - name: Cycle 5 (list building only, never sends)
+        run: |
+          mkdir -p logs data
+          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 5 exited with code $? (stage errors are recorded in data/*_error.json)"
+
+      - name: Save data cache snapshot after cycle 5
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: listbuild-data-${{ github.run_id }}-c5
+
