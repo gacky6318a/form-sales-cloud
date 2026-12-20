@@ -117,7 +117,7 @@ STAGE_ARGS_CLOUD = {
 }
 STAGE_TIMEOUT_SEC = 15 * 60
 STAGE_TIMEOUTS = {'send': 35*60, 'inventory_sync': 5*60, 'discover': 6*60, 'harvest': 5*60, 'prefetch': 6*60, 'store_count': 15*60, 'screen': 15*60}  # sendはcycle_seconds(1800)+mail確認分
-STAGE_TIMEOUTS_CLOUD = {'send': 35*60, 'inventory_sync': 10*60, 'discover': 12*60, 'harvest': 8*60, 'prefetch': 12*60, 'store_count': 32*60, 'screen': 32*60}
+STAGE_TIMEOUTS_CLOUD = {'send': 35*60, 'inventory_sync': 10*60, 'discover': 12*60, 'harvest': 8*60, 'prefetch': 12*60, 'store_count': 25*60, 'screen': 25*60}  # store_count/screen は workflow のサイクルtimeout 30分以内に収める（32分だと段が終わる前にサイクルごと切られていた）
 CYCLE_SLEEP_SEC = 5                 # 周の合間は30秒だけ。流れを止めない
 FAST_CYCLE_SLEEP_SEC = 60        # 仕事が無い周が続くときだけ長めに休む
 FAST_CYCLE_THRESHOLD_SEC = 60
