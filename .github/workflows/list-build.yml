@@ -19,7 +19,7 @@ name: list-build
 #   シートへ書かない）。同時書き込み競合は起きない。
 on:
   schedule:
-    - cron: '13 */2 * * *'
+        - cron: '13,43 * * * *'
   workflow_dispatch:
   push:
     # 初回投入（このファイルの push）で1回起動するための経路。
