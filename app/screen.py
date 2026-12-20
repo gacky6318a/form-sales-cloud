@@ -30,8 +30,24 @@ map_ind = ns["map_ind"]
 s4.s3.FERMI.update(ns["s3"].FERMI)
 
 SUBJ = {"A": "", "B": ""}  # 件名なし（2026-12-15ユーザー指示。メール営業ではない）
-BODY = {s: open(os.path.join(APP, "..", "config", f"COPY_FINAL_{s}.txt"), encoding="utf-8").read().strip() for s in "AB"}
-BODY_S = {s: open(os.path.join(APP, "..", "config", f"COPY_FINAL_{s}_SHORT.txt"), encoding="utf-8").read().strip() for s in "AB"}
+
+def _load_copy(seg, short=False):
+    """文面（config正本）を読む。読めなければ空文字（fail-soft）。
+    クラウド版リポジトリは無害化のため文面ファイルを置かない。文面を
+    使うのは targets_ready の本文欄だけで、クラウドは送信しないため
+    空でも実害はない。import 時点で FileNotFoundError で落ちて screen
+    全体が毎サイクル即死する事故（2026-12-20切り分け）の再発防止。
+    inventory_sync._load_bodies と同方式。"""
+    name = f"COPY_FINAL_{seg}{'_SHORT' if short else ''}.txt"
+    try:
+        with open(os.path.join(APP, "..", "config", name),
+                  encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+BODY = {s: _load_copy(s) for s in "AB"}
+BODY_S = {s: _load_copy(s, short=True) for s in "AB"}
 PORTAL = ['tabelog.com','hotpepper.jp','gnavi.co.jp','rakuten.co.jp','retown.net',
           'wikipedia.org','google.','facebook','instagram','twitter','x.com','youtube','line.me']
 UA = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'}
