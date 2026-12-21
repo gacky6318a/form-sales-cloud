@@ -271,6 +271,9 @@ def main():
         _offset = int(_json.load(open(_state_path, encoding='utf-8')).get('offset', 0))
     except Exception:
         _offset = 0
+    # 前進量の加算は剰余を取る前の値に対して行う（剰余後の値に足すと
+    # 周回ごとに増えず、同じ開始位置へ戻ってしまう）。
+    _offset_raw = _offset
     if todo and _offset:
         _offset %= len(todo)
         todo = todo[_offset:] + todo[:_offset]
@@ -456,7 +459,7 @@ def main():
                   'この周は止めて、既存結果から送信リストを作って次段へ進みます !!!', flush=True)
             try:
                 from common import atomic_write_json as _awj
-                _awj(_state_path, {'offset': _offset + 20})
+                _awj(_state_path, {'offset': _offset_raw + 20})
             except Exception:
                 pass
             fh.close()
@@ -476,6 +479,15 @@ def main():
         # キャッシュから1件も進めなかったときだけ待機。進捗があれば
         # コード0で次周もキャッシュ解析を続ける。
         print('!!! 進捗ゼロで接続エラーのみ。ネット断とみなしてコード3で終わります !!!', flush=True)
+        # 次の周は処理開始位置をずらす。ずらさないと、接続できない先頭の
+        # 束が上限枠を占有し続け、後ろの到達可能な会社に永遠に届かない
+        # （2026-12-21 クラウドでスクリーニングが凍結した実害への対策。
+        # fail-fast側の offset 前進と対にする）。
+        try:
+            from common import atomic_write_json as _awj
+            _awj(_state_path, {'offset': _offset_raw + max(20, net_streak)})
+        except Exception:
+            pass
         sys.exit(3)
 
 def build_targets(base=None):
