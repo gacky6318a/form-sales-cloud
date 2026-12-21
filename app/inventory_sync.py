@@ -321,16 +321,28 @@ def plan_import(sheet_rows, names, domains, unsendable, manual,
 
 
 def _known_keys(data_dir):
+    """「取り込み不要」とみなせる会社名の集合。
+
+    2026-12-21 修正: スクリーニング結果に名前があるだけでは既知扱いしない。
+    過去に要確認・対象外で触った会社が、その後シート側で送信可能になって
+    いても known 扱いで永久に取り込まれず、未押下在庫が送信可能へ変換
+    されない不具合があった（実機で未押下在庫337件・送信可能0件を確認）。
+    シートが正本なので、ローカル行が送信可能でない会社は取り込み対象に
+    残す。送信可能行と targets_ready 在籍だけを既知とする。
+    """
     from common import norm_company
     keys = set()
-    for fn, cols in (('screening_parallel_result.csv',
-                      ('会社名', 'ブランド名', '運営会社名')),
-                     ('targets_ready.csv', ('会社名',))):
-        for r in _read_csv(Path(data_dir) / fn):
-            for c in cols:
-                v = (r.get(c) or '').strip()
-                if v:
-                    keys.add(norm_company(v))
+    for r in _read_csv(Path(data_dir) / 'screening_parallel_result.csv'):
+        if (r.get('自動判定') or '').strip() != '送信可能':
+            continue
+        for c in ('会社名', 'ブランド名', '運営会社名'):
+            v = (r.get(c) or '').strip()
+            if v:
+                keys.add(norm_company(v))
+    for r in _read_csv(Path(data_dir) / 'targets_ready.csv'):
+        v = (r.get('会社名') or '').strip()
+        if v:
+            keys.add(norm_company(v))
     keys.discard('')
     return keys
 
@@ -366,10 +378,26 @@ def apply_import(picked, data_dir, bodies, shorts):
     if picked:
         path = data_dir / 'screening_parallel_result.csv'
         existing = _read_csv(path)
+        picked_keys = {norm_company(r['会社名']) for r in picked}
+        # 取り込み対象に同名の非送信可能行（要確認等）が残っていると、
+        # build_targets が古い行を拾って送信可能化しない。シート正本の
+        # 合成行に置き換えるため、該当する古い行は落としてから足す。
+        stale = [r for r in existing
+                 if norm_company(r.get('会社名') or '') in picked_keys
+                 and (r.get('自動判定') or '').strip() != '送信可能']
         have = {norm_company(r.get('会社名') or '') for r in existing}
         new_rows = [row for row in (_screen_row(r) for r in picked)
                     if norm_company(row['会社名']) not in have]
-        if new_rows:
+        if stale:
+            keep = [r for r in existing if r not in stale]
+            atomic_write_csv(path, SCREEN_FIELDS,
+                             keep + [_screen_row(r) for r in picked
+                                     if norm_company(r['会社名'])
+                                     not in {norm_company(x.get('会社名')
+                                                          or '')
+                                             for x in keep}])
+            added_screen = len(picked)
+        elif new_rows:
             if path.exists() and path.stat().st_size > 0:
                 with open(path, 'a', newline='', encoding='utf-8-sig') as f:
                     w = csv.DictWriter(f, fieldnames=SCREEN_FIELDS,
