@@ -45,6 +45,14 @@ HARVEST_MIN_SCORE = 50       # harvest が未検証として取り込む下限�
 MAX_QUERIES_PER_RUN = 14     # 1回あたりの検索数（7業態×2クエリで均等）
 MAX_PAGES_PER_QUERY = 3      # 1クエリで実際に取得・判定するページ数
 
+# 型ゲート（2026-12-22）: 店舗数ランキング型・ブランド一覧型だけを採用する。
+# 対象外の型（スポーツリーグ順位表・カレンダー等）は URL/タイトルで落とし、
+# 型シグナル（店舗/チェーン/ブランド/フランチャイズ/加盟）のないページは
+# 有望判定（harvest 取り込み）に乗せない。
+NEGATIVE_TYPE_RE = re.compile(
+    r'順位表|勝敗表|試合日程|リーグ|standings|league|calendar', re.I)
+POSITIVE_TYPE_RE = re.compile(r'店舗|チェーン|ブランド|フランチャイズ|加盟')
+
 # 業態別ジャンルキーワード（7業態均等）
 # 2026-12-19: 弱い業態（フィットネス・医療・教育・小売・生活）の
 # ジャンルを厚くした。業態間の均等はラウンドロビンで保たれる。
@@ -241,6 +249,17 @@ def analyze_page(page_html, url):
     if n == 0:
         score = min(score, 20)
         parts.append('店舗数付き行なし(上限20)')
+    # 型ゲート（2026-12-22）: 採用は店舗数ランキング型・ブランド一覧型だけ。
+    # 実績ではスポーツリーグの順位表・カレンダーが表の数字を店舗数と誤認
+    # されて有望判定を通り、候補流入の大半を占めた（2026-12-21: 52件中
+    # 49件）。対象外の型は記録下限未満に抑え、型シグナルのないページは
+    # 記録はするが harvest 取り込み（有望>=50）には乗せない。
+    if NEGATIVE_TYPE_RE.search(url) or NEGATIVE_TYPE_RE.search(title):
+        score = min(score, 20)
+        parts.append('対象外の型=リーグ/順位/カレンダー(上限20)')
+    elif not POSITIVE_TYPE_RE.search(title + text[:3000]):
+        score = min(score, 42)
+        parts.append('型シグナルなし=店舗/チェーン/ブランド/加盟(上限42)')
     score = max(0, min(100, score))
     verdict = '有望' if score >= HARVEST_MIN_SCORE else \
         '要確認' if score >= MIN_SCORE_TO_RECORD else '低スコア'
