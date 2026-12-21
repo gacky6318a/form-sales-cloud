@@ -154,7 +154,7 @@ jobs:
       - name: Cycle 1 (list building only, never sends)
         run: |
           mkdir -p logs data
-          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 1 exited with code $? (stage errors are recorded in data/*_error.json)"
+          timeout 3300 python3 -u app/daemon.py --cloud --for-seconds 3180 || echo "cycle 1 exited with code $? (stage errors are recorded in data/*_error.json)"
 
       - name: Save data cache snapshot after cycle 1
         if: always()
@@ -166,7 +166,7 @@ jobs:
       - name: Cycle 2 (list building only, never sends)
         run: |
           mkdir -p logs data
-          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 2 exited with code $? (stage errors are recorded in data/*_error.json)"
+          timeout 3300 python3 -u app/daemon.py --cloud --for-seconds 3180 || echo "cycle 2 exited with code $? (stage errors are recorded in data/*_error.json)"
 
       - name: Save data cache snapshot after cycle 2
         if: always()
@@ -178,7 +178,7 @@ jobs:
       - name: Cycle 3 (list building only, never sends)
         run: |
           mkdir -p logs data
-          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 3 exited with code $? (stage errors are recorded in data/*_error.json)"
+          timeout 3300 python3 -u app/daemon.py --cloud --for-seconds 3180 || echo "cycle 3 exited with code $? (stage errors are recorded in data/*_error.json)"
 
       - name: Save data cache snapshot after cycle 3
         if: always()
@@ -190,7 +190,7 @@ jobs:
       - name: Cycle 4 (list building only, never sends)
         run: |
           mkdir -p logs data
-          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 4 exited with code $? (stage errors are recorded in data/*_error.json)"
+          timeout 3300 python3 -u app/daemon.py --cloud --for-seconds 3180 || echo "cycle 4 exited with code $? (stage errors are recorded in data/*_error.json)"
 
       - name: Save data cache snapshot after cycle 4
         if: always()
@@ -202,7 +202,7 @@ jobs:
       - name: Cycle 5 (list building only, never sends)
         run: |
           mkdir -p logs data
-          timeout 3300 python3 -u app/daemon.py --cloud --once || echo "cycle 5 exited with code $? (stage errors are recorded in data/*_error.json)"
+          timeout 3300 python3 -u app/daemon.py --cloud --for-seconds 3180 || echo "cycle 5 exited with code $? (stage errors are recorded in data/*_error.json)"
 
       - name: Save data cache snapshot after cycle 5
         if: always()
