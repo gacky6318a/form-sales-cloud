@@ -38,10 +38,19 @@ harvest 5分）を付け、確認できた分から次段へ流す。段の完�
   スリープを抑止する。画面は消えてよい（ES_DISPLAY_REQUIREDは付けない）。
   daemon終了時に抑止を解除する。
 
-使い方: daemon.py [--once] [--max-cycles N] [--cloud]
+使い方: daemon.py [--once] [--max-cycles N] [--cloud] [--for-seconds N]
   --once        1周だけ回して終了（動作確認用）
   --max-cycles  指定周回で終了（テスト用）
   --cloud       クラウドモード（リスト作成専用。下記）
+  --for-seconds N  時間予算モード: N秒経過するまで周回を続けてから終了
+                   する（2026-12-21）。クラウドのワークフローが
+                   「1ステップ=1周（--once）」だったため、段が無作業・
+                   エラーで速く終わると実行全体が10〜20分で終了して
+                   いた。予算モードでは段のエラー（ネット断 code=3 等）
+                   や無作業でも即終了せず、既存のクールダウンと待機を
+                   挟んで予算いっぱいまで周回を続ける。速く終わった周は
+                   最低 BUDGET_IDLE_SLEEP_SEC 空ける（無作業の空回しで
+                   出典へ負荷をかけない）。--once より優先される。
 
 クラウドモード（2026-12-19、ユーザー決定「リスト作りだけクラウドで
 24時間回す」）: ユーザーPCが止まっている間もリスト作成を止めないため、
@@ -78,15 +87,20 @@ BASE = APP.parent
 DATA = BASE / 'data'
 LOGS = BASE / 'logs'
 
-STAGES = ['inventory_sync', 'send', 'discover', 'harvest', 'prefetch', 'store_count', 'screen']  # 在庫同期→送信先行（前倒し）。sendは設定で無効化可
-SUPPLY_STAGES = ['inventory_sync', 'discover', 'harvest', 'prefetch', 'store_count', 'screen']  # 収集系（送信と並行/夜間）。在庫同期は送信スレッドが拾う前にローカル在庫を正本へ寄せる
-CLOUD_STAGES = ['inventory_sync', 'discover', 'harvest', 'prefetch', 'store_count', 'screen']  # クラウドモード（リスト作成専用）: send を含まない。SUPPLY_STAGES と同構成だが意味が違うため別名で固定する
+STAGES = ['inventory_sync', 'send', 'discover', 'harvest', 'prefetch', 'brand_search', 'store_count', 'screen']  # 在庫同期→送信先行（前倒し）。sendは設定で無効化可
+SUPPLY_STAGES = ['inventory_sync', 'discover', 'harvest', 'prefetch', 'brand_search', 'store_count', 'screen']  # 収集系（送信と並行/夜間）。在庫同期は送信スレッドが拾う前にローカル在庫を正本へ寄せる
+CLOUD_STAGES = ['inventory_sync', 'discover', 'harvest', 'prefetch', 'brand_search', 'store_count', 'screen']  # クラウドモード（リスト作成専用）: send を含まない。SUPPLY_STAGES と同構成だが意味が違うため別名で固定する
+# brand_search（2026-12-21）: 店舗数確認の前に置く検索段。公式URL未特定の
+# 候補について、ブランド名検索で公式サイトと店舗一覧ページを特定し、
+# data/brand_search_result.csv に残す（store_count のルートDが使う）。
+# 特定条件は brand_search.py 側の厳格な v2 条件のまま（誤特定を増やさない）。
 HEARTBEAT_SEC = 600        # 10分ごとにハートビートを書く
 STALE_SEC = 1800           # 30分途絶で異常（シート側/メインchat側で検知）
 STAGE_FILES = {
     'inventory_sync': 'inventory_sync.py',
     'discover': 'source_discovery.py',
     'harvest': 'harvest.py',
+    'brand_search': 'brand_search.py',
     'store_count': 'store_count.py',
     'screen': 'screen.py',
     'send': 'send_stage.py',
@@ -100,6 +114,7 @@ STAGE_ARGS = {
     'discover': ['--max-seconds', '240'],
     'harvest': ['--max-seconds', '120'],
     'prefetch': ['--limit', '1500', '--max-seconds', '300'],
+    'brand_search': ['--limit', '60'],
     'store_count': ['--limit', '400'],
     'screen': ['--limit', '400'],
 }
@@ -112,12 +127,13 @@ STAGE_ARGS_CLOUD = {
                  '--interval-hours', '6'],
     'harvest': ['--max-seconds', '300'],
     'prefetch': ['--limit', '3000', '--max-seconds', '600'],
+    'brand_search': ['--limit', '200', '--max-seconds', '900'],
     'store_count': ['--limit', '2000'],
     'screen': ['--limit', '2000'],
 }
 STAGE_TIMEOUT_SEC = 15 * 60
-STAGE_TIMEOUTS = {'send': 35*60, 'inventory_sync': 5*60, 'discover': 6*60, 'harvest': 5*60, 'prefetch': 6*60, 'store_count': 15*60, 'screen': 15*60}  # sendはcycle_seconds(1800)+mail確認分
-STAGE_TIMEOUTS_CLOUD = {'send': 35*60, 'inventory_sync': 10*60, 'discover': 12*60, 'harvest': 8*60, 'prefetch': 12*60, 'store_count': 25*60, 'screen': 25*60}  # store_count/screen は workflow のサイクルtimeout 30分以内に収める（32分だと段が終わる前にサイクルごと切られていた）
+STAGE_TIMEOUTS = {'send': 35*60, 'inventory_sync': 5*60, 'discover': 6*60, 'harvest': 5*60, 'prefetch': 6*60, 'brand_search': 12*60, 'store_count': 15*60, 'screen': 15*60}  # sendはcycle_seconds(1800)+mail確認分
+STAGE_TIMEOUTS_CLOUD = {'send': 35*60, 'inventory_sync': 10*60, 'discover': 12*60, 'harvest': 8*60, 'prefetch': 12*60, 'brand_search': 18*60, 'store_count': 25*60, 'screen': 25*60}  # store_count/screen は workflow のサイクルtimeout 30分以内に収める（32分だと段が終わる前にサイクルごと切られていた）
 CYCLE_SLEEP_SEC = 5                 # 周の合間は30秒だけ。流れを止めない
 FAST_CYCLE_SLEEP_SEC = 60        # 仕事が無い周が続くときだけ長めに休む
 FAST_CYCLE_THRESHOLD_SEC = 60
@@ -125,6 +141,7 @@ COOLDOWN_BASE_SEC = 10 * 60          # 失敗した段の再試行までの基�
 COOLDOWN_MAX_SEC = 60 * 60           # クールダウン上限
 NETWORK_EXIT_CODE = 3                # 段がネット断を検知したらこのコードで終わる
 NETWORK_COOLDOWN_SEC = 3 * 60        # ネット断は数分で再試行（長時間止めない）
+BUDGET_IDLE_SLEEP_SEC = 5 * 60       # 時間予算モードで速く終わった周の最低待機（無作業の空回し防止）
 SYNC_INTERVAL_SEC = 60
 
 # SetThreadExecutionState のフラグ（Windows API）
@@ -245,10 +262,13 @@ def now_str():
 class Daemon:
     def __init__(self, stage_runner=None, sleeper=None, clock=None,
                  syncer=None, log_dir=None, data_dir=None, sleep_guard=None,
-                 cloud=None):
+                 cloud=None, budget_seconds=None):
         # テスト用に差し替え可能。既定は実プロセス実行。
         # cloud: True/False で明示指定。None なら cloud_mode() で解決する。
+        # budget_seconds: 時間予算（秒）。None は無制限（従来動作）。
         self.cloud = cloud_mode() if cloud is None else bool(cloud)
+        self.budget_seconds = budget_seconds
+        self._run_started_at = None
         self.stage_runner = stage_runner or self._run_stage_process
         self.sleeper = sleeper or time.sleep
         self.clock = clock or time.time
@@ -665,7 +685,20 @@ class Daemon:
         except Exception:
             pass
 
-    def run(self, max_cycles=None):
+    def _budget_remaining(self):
+        """時間予算の残り秒。予算未設定なら None（無制限）。
+        run() 開始前は予算全量を返す。"""
+        if self.budget_seconds is None:
+            return None
+        if self._run_started_at is None:
+            return float(self.budget_seconds)
+        return max(0.0, float(self.budget_seconds)
+                   - (self.clock() - self._run_started_at))
+
+    def run(self, max_cycles=None, budget_seconds=None):
+        if budget_seconds is not None:
+            self.budget_seconds = budget_seconds
+        self._run_started_at = self.clock()
         if not self.acquire_lock():
             self.log('既に別のdaemonが動いています。二重起動を防ぐため終了します。')
             return 1
@@ -709,10 +742,18 @@ class Daemon:
             _send_thread = threading.Thread(target=self._send_loop, daemon=True)
             _send_thread.start()
             self.log('送信ループを分離して常時実行します（9〜17時、収集と並行）。')
+        if self.budget_seconds is not None:
+            self.log(f'時間予算モード: {self.budget_seconds}秒経過するまで'
+                     '周回を続けます（段のエラー・無作業でも即終了しません）。')
         try:
             while True:
                 if self.stop_requested():
                     self.log('停止ファイルを確認。daemonを終了します。')
+                    break
+                if self._budget_remaining() is not None \
+                        and self._budget_remaining() <= 0:
+                    self.log(f'時間予算（{self.budget_seconds}秒）を'
+                             '使い切りました。daemonを終了します。')
                     break
                 # ループ外周の例外保護（2026.12.18-2）: 1周のどこで
                 # 未捕捉例外が出ても、記録して次の周へ進む。プロセスが
@@ -729,6 +770,14 @@ class Daemon:
                     continue
                 if sleep_sec is None:  # 終了指示（周回上限到達）
                     break
+                remaining = self._budget_remaining()
+                if remaining is not None:
+                    if remaining <= 0:
+                        self.log(f'時間予算（{self.budget_seconds}秒）を'
+                                 '使い切りました。daemonを終了します。')
+                        break
+                    # 予算を超えて眠らない（終了が次周へずれ込まない）
+                    sleep_sec = min(sleep_sec, remaining)
                 self._sleep_interruptible(sleep_sec)
         except KeyboardInterrupt:
             self.log('Ctrl+Cで停止しました。')
@@ -771,6 +820,17 @@ class Daemon:
         else:
             sleep_sec = CYCLE_SLEEP_SEC
             self.log(f'{self.cycle}周目完了。{sleep_sec // 60}分休んで次周へ。')
+        if self.budget_seconds is not None:
+            # 時間予算モード（2026-12-21）: 速く終わった周は最低
+            # BUDGET_IDLE_SLEEP_SEC 空ける。段のネット断クールダウン
+            # （3分）や失敗クールダウンを同じプロセス内で跨いで再試行
+            # するための間隔で、無作業の空回しも防ぐ。待機は予算の
+            # 残りを超えない（run 側でも二重に絞る）。
+            if elapsed < FAST_CYCLE_THRESHOLD_SEC:
+                sleep_sec = max(sleep_sec, BUDGET_IDLE_SLEEP_SEC)
+            remaining = self._budget_remaining()
+            if remaining is not None:
+                sleep_sec = min(sleep_sec, max(0.0, remaining))
         return sleep_sec
 
     def _sleep_interruptible(self, sec):
@@ -803,15 +863,22 @@ def _pid_alive(pid):
 def main():
     args = sys.argv[1:]
     max_cycles = None
+    budget_seconds = None
     if '--once' in args:
         max_cycles = 1
     elif '--max-cycles' in args:
         i = args.index('--max-cycles')
         max_cycles = int(args[i + 1])
+    if '--for-seconds' in args:
+        # 時間予算モードは周回上限より優先（--once と併記されても予算で回す）
+        i = args.index('--for-seconds')
+        budget_seconds = int(args[i + 1])
+        max_cycles = None
     # --cloud があれば明示的にクラウドモード。無ければ cloud_mode()
     # （環境変数 / config/cloud_config.json）で解決する。
     cloud = True if '--cloud' in args else None
-    return Daemon(cloud=cloud).run(max_cycles=max_cycles)
+    return Daemon(cloud=cloud).run(max_cycles=max_cycles,
+                                    budget_seconds=budget_seconds)
 
 
 if __name__ == '__main__':

@@ -428,3 +428,178 @@ class BrandSearcher:
             import random
             time.sleep(random.uniform(*self.sleep_range))
         return dict(rec, cached=False)
+
+    def search_store_list_page(self, brand, company=''):
+        """「ブランド名＋店舗一覧」で公式の店舗一覧ページを直接探す
+        （2026-12-21、store_count ルートD用）。採用条件は pick_official と
+        同じ厳格さ（順位上限・除外ドメイン・タイトル一致）に、タイトル
+        かURLに店舗一覧系の語があることを加える。店舗数は数えない
+        （数えるのは store_count 側。ここはURLの特定だけ）。
+        戻り値: dict(status, url, rank, domain, title) / 結果0件は zero。
+        ブロック時は SearchBlocked。"""
+        query = f'{brand_display(brand)} 店舗一覧'
+        page = self._fetch(query)  # SearchBlocked はそのまま伝播
+        results = parse_bing(page)
+        if not results:
+            return dict(status='zero', url='', rank='', domain='', title='')
+        pick = pick_store_list_page(results, brand)
+        if not pick:
+            return dict(status='not_found', url='', rank='', domain='',
+                        title='')
+        return dict(status='found', url=pick['url'], rank=pick['rank'],
+                    domain=pick['domain'], title=pick['title'])
+
+
+STORE_LIST_WORDS = ('店舗一覧', '店舗情報', '店舗検索', '取扱店舗', 'ショップ',
+                    'shop', 'store', 'tenpo')
+
+
+def pick_store_list_page(results, brand):
+    """店舗一覧ページ候補を返す。条件を満たさなければ None。
+
+    採用条件: 除外ドメインでない / 順位が MAX_RANK 以内 / タイトルに
+    ブランド名が含まれる / タイトルかURLに店舗一覧系の語がある。
+    ポータルの店舗一覧（食べログ等）は除外ドメインで落ちる。
+    """
+    for r in results:
+        if r.get('rank', 99) > MAX_RANK or is_excluded(r):
+            continue
+        if not title_matches_brand(r.get('title', ''), brand):
+            continue
+        hay = (r.get('title', '') + ' ' + r.get('url', '')).lower()
+        if any(w.lower() in hay for w in STORE_LIST_WORDS):
+            return r
+    return None
+
+
+# ----------------------------------------------------------------------
+# daemon の段としての入口（2026-12-21）
+#
+# harvest_unknown.csv の「公式サイトURLが空」の行について、公式サイトと
+# 店舗一覧ページを検索で特定し、data/brand_search_result.csv に残す。
+# store_count はこの結果をルートD（検索フォールバック）として使う。
+# 既に結果ファイルにある（会社名, ブランド名）は再処理しない。
+# SearchBlocked（CAPTCHA/429/403/接続エラー）が出たら、その時点で
+# 書き込みを確定して終了コード3で終わる（daemon 側はネット断として
+# 短いクールダウンで再試行する）。検索結果0件が3回続いた場合も同じ。
+# ----------------------------------------------------------------------
+
+RESULT_FIELDS = ['会社名', 'ブランド名', '業態分類', '公式サイトURL',
+                 '店舗一覧URL', '取得元', 'status', '検索日時', '出典',
+                 '個別ページURL']
+
+
+def _result_key(company, brand):
+    return (normalize(company or ''), normalize(brand or company or ''))
+
+
+def load_result_keys(path):
+    import csv as _csv
+    keys = set()
+    if os.path.exists(path):
+        try:
+            for r in _csv.DictReader(open(path, encoding='utf-8-sig')):
+                keys.add(_result_key(r.get('会社名'), r.get('ブランド名')))
+        except OSError:
+            pass
+    return keys
+
+
+def main(argv=None):
+    import argparse
+    import csv as _csv
+    import sys as _sys
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--limit', type=int, default=60,
+                    help='1回あたりの処理上限（流れ作業用。0=無制限）')
+    ap.add_argument('--max-seconds', type=int, default=0,
+                    help='この秒数を超えたら残りを次回に回して終了（0=無制限）')
+    args = ap.parse_args(argv)
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                        'data')
+    in_path = os.path.join(here, 'harvest_unknown.csv')
+    out_path = os.path.join(here, 'brand_search_result.csv')
+    if not os.path.exists(in_path):
+        print(f'!!! {in_path} がありません。先に収穫（harvest）を'
+              '実行してください !!!', flush=True)
+        return 1
+    rows = list(_csv.DictReader(open(in_path, encoding='utf-8-sig')))
+    done_keys = load_result_keys(out_path)
+    targets = []
+    for r in rows:
+        if (r.get('公式サイトURL') or '').strip():
+            continue  # 公式特定済みは検索段の対象外
+        brand = (r.get('ブランド名') or r.get('会社名') or '').strip()
+        if not brand:
+            continue
+        if _result_key(r.get('会社名'), r.get('ブランド名')) in done_keys:
+            continue
+        targets.append(r)
+    if args.limit > 0:
+        targets = targets[:args.limit]
+    print(f'ブランド検索: 公式URL未特定{len(targets)}件を処理します',
+          flush=True)
+    if not targets:
+        print('ブランド検索: 対象なし。この周は終了します。', flush=True)
+        return 0
+    searcher = BrandSearcher(os.path.join(here, 'brand_search_cache.json'))
+    started = time.time()
+    fh = open(out_path, 'a', newline='', encoding='utf-8-sig')
+    w = _csv.DictWriter(fh, fieldnames=RESULT_FIELDS, extrasaction='ignore')
+    if os.path.getsize(out_path) == 0:
+        w.writeheader()
+    n_found = n_list = n_miss = 0
+    zero_streak = 0
+    blocked = False
+    try:
+        for r in targets:
+            if args.max_seconds and time.time() - started > args.max_seconds:
+                print('ブランド検索: 時間上限に達したため残りは次回に回します',
+                      flush=True)
+                break
+            brand = (r.get('ブランド名') or r.get('会社名') or '').strip()
+            company = (r.get('会社名') or '').strip()
+            try:
+                rec = searcher.search_with_operator(brand, company)
+                if rec.get('status') == 'zero':
+                    zero_streak += 1
+                    if zero_streak >= 3:
+                        print('!!! 検索結果0件が3回連続。ブロックの可能性が'
+                              'あるためコード3で待機します !!!', flush=True)
+                        blocked = True
+                        break
+                    continue  # zero は結果に残さない（次回再試行できる）
+                zero_streak = 0
+                lst = searcher.search_store_list_page(brand, company)
+            except SearchBlocked as e:
+                print(f'!!! 検索ブロックを検知（{e}）。書き込みを確定して'
+                      'コード3で待機します !!!', flush=True)
+                blocked = True
+                break
+            official = rec.get('url', '') if rec.get('status') == 'found' else ''
+            list_url = lst.get('url', '') if lst.get('status') == 'found' else ''
+            w.writerow({
+                '会社名': company, 'ブランド名': brand,
+                '業態分類': r.get('業態分類', ''),
+                '公式サイトURL': official, '店舗一覧URL': list_url,
+                '取得元': rec.get('via', ''), 'status': rec.get('status', ''),
+                '検索日時': datetime.now().strftime('%Y-%m-%d %H:%M'),
+                '出典': r.get('出典', ''),
+                '個別ページURL': r.get('個別ページURL', '')})
+            fh.flush()
+            if official:
+                n_found += 1
+            else:
+                n_miss += 1
+            if list_url:
+                n_list += 1
+    finally:
+        fh.close()
+    print(f'ブランド検索完了: 公式特定{n_found}件 / 店舗一覧特定{n_list}件 / '
+          f'未特定{n_miss}件', flush=True)
+    return 3 if blocked else 0
+
+
+if __name__ == '__main__':
+    import sys as _sys
+    _sys.exit(main())
