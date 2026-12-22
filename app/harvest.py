@@ -588,6 +588,7 @@ def page_urls(src, base):
 STATE_PATH = os.path.join(HERE, 'harvest_state.json')
 SOURCE_TTL_SEC = 7 * 24 * 3600  # 全走査完了したソースだけ7日間再取得しない
 FAIL_COOLDOWN_SEC = 600         # 失敗ソースは10分後に再試行（7日止めない）
+ROTATION_STRIDE = 8             # 収穫開始位置を周ごとにずらす幅（後段出典の飢餓防止）
 DETAIL_CAP_PER_RUN = 1000        # 個別ページ取得の1回上限（並列取得のため拡大）
 LAST_ERR = {'kind': None}       # 直近fetchの失敗種別: None / 'net' / 'httpNNN'
 
@@ -640,6 +641,19 @@ def ordered_sources(sources=None, deferred=None, include_weak=False):
                 if by_ind[ind]:
                     out.append(by_ind[ind].pop(0))
     return out
+
+
+def rotate_sources(sources, offset):
+    """開始位置を offset だけ回した出典順を返す（2026-12-22）。
+
+    毎周先頭から回すと、時間上限（クラウド300秒）を先頭の出典が
+    食い続けて後段の出典に到達しない。開始位置を周ごとにずらし、
+    全出典に先頭の番を回す。順序そのもの（tier・業界均等）は保つ。
+    """
+    if not sources:
+        return list(sources)
+    k = int(offset) % len(sources)
+    return list(sources[k:]) + list(sources[:k])
 
 
 DISCOVERED_CSV = os.path.join(HERE, 'discovered_sources.csv')
@@ -816,6 +830,14 @@ def main():
                                include_weak=args.include_weak)
     print('収穫出典の順序（tier1ランキング型→tier2→tier3後回し、業界均等）: '
           + ' / '.join(s['name'] for s in _sources), flush=True)
+    # ローテーション: 開始位置を周ごとにずらして後段出典の飢餓を防ぐ
+    if _sources:
+        _rot = int(state.get('_rotation', 0) or 0)
+        _sources = rotate_sources(_sources, _rot)
+        state['_rotation'] = _rot + ROTATION_STRIDE
+        save_state(state)
+        print(f'収穫ローテーション開始位置: {_rot % len(_sources)}/{len(_sources)}'
+              f'（先頭: {_sources[0]["name"]}）', flush=True)
     if not args.include_weak:
         print('tier3（食べログ・名簿型・全0%出典）は後回し（--include-weakで処理）',
               flush=True)
