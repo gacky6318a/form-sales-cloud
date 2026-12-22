@@ -505,6 +505,41 @@ def load_result_keys(path):
     return keys
 
 
+# 検索結果0件の再試行上限（2026-12-22 ユーザー決定）: 上限まで
+# 0件が続く会社は「到達手段なし」（HPが無い規模感）として行列から外す。
+ZERO_RETRY_CAP = 3
+
+
+def _zero_key(company, brand):
+    return '|'.join(_result_key(company, brand))
+
+
+def load_zero_counts(path):
+    try:
+        data = json.load(open(path, encoding='utf-8'))
+        return {k: int(v) for k, v in data.items()}
+    except Exception:
+        return {}
+
+
+def save_zero_counts(path, counts):
+    try:
+        from common import atomic_write_json
+        atomic_write_json(path, counts)
+    except Exception:
+        pass
+
+
+def prioritize(targets):
+    """特定の優先順位: 店舗数が多い順（不明は最後）。"""
+    def _stores(r):
+        try:
+            return int(float(r.get('店舗数') or -1))
+        except (TypeError, ValueError):
+            return -1
+    return sorted(targets, key=lambda r: -_stores(r))
+
+
 def main(argv=None):
     import argparse
     import csv as _csv
@@ -535,68 +570,100 @@ def main(argv=None):
         if _result_key(r.get('会社名'), r.get('ブランド名')) in done_keys:
             continue
         targets.append(r)
+    # 優先順位（2026-12-22 ユーザー決定）: 店舗数が多い会社から特定する。
+    # HPが無い規模感の会社は後回し。特定失敗が続く会社は到達手段なし
+    # として行列から外す（下の zero 上限）。
+    targets = prioritize(targets)
     if args.limit > 0:
         targets = targets[:args.limit]
-    print(f'ブランド検索: 公式URL未特定{len(targets)}件を処理します',
-          flush=True)
+    print(f'ブランド検索: 公式URL未特定{len(targets)}件を処理します'
+          '（店舗数の多い順）', flush=True)
     if not targets:
         print('ブランド検索: 対象なし。この周は終了します。', flush=True)
         return 0
     searcher = BrandSearcher(os.path.join(here, 'brand_search_cache.json'))
+    zero_path = os.path.join(here, 'brand_search_zero.json')
+    zero_counts = load_zero_counts(zero_path)
     started = time.time()
     fh = open(out_path, 'a', newline='', encoding='utf-8-sig')
     w = _csv.DictWriter(fh, fieldnames=RESULT_FIELDS, extrasaction='ignore')
     if os.path.getsize(out_path) == 0:
         w.writeheader()
-    n_found = n_list = n_miss = 0
-    zero_streak = 0
+    n_found = n_list = n_miss = n_zero = n_unreach = 0
     blocked = False
+
+    def work(r):
+        brand = (r.get('ブランド名') or r.get('会社名') or '').strip()
+        company = (r.get('会社名') or '').strip()
+        rec = searcher.search_with_operator(brand, company)
+        if rec.get('status') == 'zero':
+            return r, rec, {'status': 'skip', 'url': ''}
+        lst = searcher.search_store_list_page(brand, company)
+        return r, rec, lst
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    WAVE = 16  # 並列4×4件ずつ流し、波の合間に時間・ブロックを判定
     try:
-        for r in targets:
-            if args.max_seconds and time.time() - started > args.max_seconds:
-                print('ブランド検索: 時間上限に達したため残りは次回に回します',
-                      flush=True)
-                break
-            brand = (r.get('ブランド名') or r.get('会社名') or '').strip()
-            company = (r.get('会社名') or '').strip()
-            try:
-                rec = searcher.search_with_operator(brand, company)
-                if rec.get('status') == 'zero':
-                    zero_streak += 1
-                    if zero_streak >= 3:
-                        print('!!! 検索結果0件が3回連続。ブロックの可能性が'
-                              'あるためコード3で待機します !!!', flush=True)
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for i in range(0, len(targets), WAVE):
+                if blocked:
+                    break
+                if args.max_seconds and \
+                        time.time() - started > args.max_seconds:
+                    print('ブランド検索: 時間上限に達したため残りは'
+                          '次回に回します', flush=True)
+                    break
+                futs = [ex.submit(work, r) for r in targets[i:i + WAVE]]
+                for fut in as_completed(futs):
+                    try:
+                        r, rec, lst = fut.result()
+                    except SearchBlocked as e:
+                        print(f'!!! 検索ブロックを検知（{e}）。書き込みを'
+                              '確定してコード3で待機します !!!', flush=True)
                         blocked = True
-                        break
-                    continue  # zero は結果に残さない（次回再試行できる）
-                zero_streak = 0
-                lst = searcher.search_store_list_page(brand, company)
-            except SearchBlocked as e:
-                print(f'!!! 検索ブロックを検知（{e}）。書き込みを確定して'
-                      'コード3で待機します !!!', flush=True)
-                blocked = True
-                break
-            official = rec.get('url', '') if rec.get('status') == 'found' else ''
-            list_url = lst.get('url', '') if lst.get('status') == 'found' else ''
-            w.writerow({
-                '会社名': company, 'ブランド名': brand,
-                '業態分類': r.get('業態分類', ''),
-                '公式サイトURL': official, '店舗一覧URL': list_url,
-                '取得元': rec.get('via', ''), 'status': rec.get('status', ''),
-                '検索日時': datetime.now().strftime('%Y-%m-%d %H:%M'),
-                '出典': r.get('出典', ''),
-                '個別ページURL': r.get('個別ページURL', '')})
-            fh.flush()
-            if official:
-                n_found += 1
-            else:
-                n_miss += 1
-            if list_url:
-                n_list += 1
+                        continue
+                    brand = (r.get('ブランド名')
+                             or r.get('会社名') or '').strip()
+                    company = (r.get('会社名') or '').strip()
+                    key = _zero_key(company, brand)
+                    if rec.get('status') == 'zero':
+                        n_zero += 1
+                        zero_counts[key] = zero_counts.get(key, 0) + 1
+                        if zero_counts[key] < ZERO_RETRY_CAP:
+                            continue  # 次回再試行（上限までは行列に残す）
+                        # 到達手段なし: HPが無い規模感として行列から外す
+                        rec = dict(rec, status='unreachable',
+                                   via='到達手段なし')
+                        n_unreach += 1
+                    official = rec.get('url', '') \
+                        if rec.get('status') == 'found' else ''
+                    list_url = lst.get('url', '') \
+                        if lst.get('status') == 'found' else ''
+                    w.writerow({
+                        '会社名': company, 'ブランド名': brand,
+                        '業態分類': r.get('業態分類', ''),
+                        '公式サイトURL': official, '店舗一覧URL': list_url,
+                        '取得元': rec.get('via', ''),
+                        'status': rec.get('status', ''),
+                        '検索日時': datetime.now().strftime('%Y-%m-%d %H:%M'),
+                        '出典': r.get('出典', ''),
+                        '個別ページURL': r.get('個別ページURL', '')})
+                    fh.flush()
+                    if official:
+                        n_found += 1
+                    else:
+                        n_miss += 1
+                    if list_url:
+                        n_list += 1
+                if n_zero >= 3 and n_found + n_miss == 0:
+                    print('!!! 検索結果0件が続く。ブロックの可能性が'
+                          'あるためコード3で待機します !!!', flush=True)
+                    blocked = True
     finally:
         fh.close()
+        save_zero_counts(zero_path, zero_counts)
     print(f'ブランド検索完了: 公式特定{n_found}件 / 店舗一覧特定{n_list}件 / '
-          f'未特定{n_miss}件', flush=True)
+          f'未特定{n_miss}件 / 到達手段なし{n_unreach}件', flush=True)
     return 3 if blocked else 0
 
 

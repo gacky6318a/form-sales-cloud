@@ -127,7 +127,7 @@ STAGE_ARGS_CLOUD = {
                  '--interval-hours', '6'],
     'harvest': ['--max-seconds', '300'],
     'prefetch': ['--limit', '3000', '--max-seconds', '600'],
-    'brand_search': ['--limit', '200', '--max-seconds', '900'],
+    'brand_search': ['--limit', '600', '--max-seconds', '900'],
     'store_count': ['--limit', '2000'],
     'screen': ['--limit', '2000'],
 }
