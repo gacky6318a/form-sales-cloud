@@ -1,0 +1,35 @@
+# GitHub Actions 送信ワークフロー（承認カードなし・ユーザー操作ゼロ）
+# 実送信は send_gate.py 通過分のみ。ゲート通過0件なら何も送らず終了。
+# 秘密情報は Secrets: SENDER_CONFIG_JSON / SHEET_WEBHOOK_URL / SHEET_TOKEN / COPY_A / COPY_B
+name: form-send
+on:
+  schedule:
+    - cron: "7,37 0-9 * * 1-5"   # JST 9:07-18:37 平日
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+concurrency: form-send
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install playwright && playwright install --with-deps chromium
+      - name: 押下済み記録をシートから再構築（二重送信防止・状態を持たない）
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: python app/rebuild_pressed.py
+      - name: 送信ゲート（選定記録のない行は送らない）
+        run: python app/send_gate.py data/targets_ready.csv
+      - name: 送信（ゲート通過分のみ）
+        if: ${{ inputs.dry_run != true }}
+        env:
+          SENDER_CONFIG_JSON: ${{ secrets.SENDER_CONFIG_JSON }}
+          FORM_SALES_HEADLESS: "1"
+        run: python app/send_stage.py
