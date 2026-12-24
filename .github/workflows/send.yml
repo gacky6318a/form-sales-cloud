@@ -25,6 +25,11 @@ jobs:
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
         run: python app/rebuild_pressed.py
+      - name: 送信対象を組み立てる（選定記録を落とさない抽出）
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: python app/build_targets.py
       - name: 送信ゲート（選定記録のない行は送らない）
         run: python app/send_gate.py data/targets_ready.csv
       - name: 送信（ゲート通過分のみ）
