@@ -41,12 +41,12 @@ SOURCES = [
     dict(name='食べログ飲食チェーン', kind='chain_links', industry='飲食', enabled=False, tier=3,  # 2026-12-17停止（歩留まり4.4%）
          url='https://tabelog.com/grouplst/', pages=96, page_fmt='{base}{p}/', detail=False,
          detail_pat=r'/grouplst/G\d+/?$'),
-    dict(name='ホットペッパーグルメ全ジャンル', kind='discover', industry='飲食', enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, tier=3,  # 飲食枠はぐるなびのみ
+    dict(name='ホットペッパーグルメ全ジャンル', kind='discover', industry='飲食', enabled=False, tier=3,  # 飲食枠はぐるなびのみ  # 2026-12-24 飲食停止（ユーザー指示）
          url='https://www.hotpepper.jp/gstr00001/', link_pat=r'/gstr00001/(G\d+)/',
          genre_fmt='https://www.hotpepper.jp/gstr00001/{g}/', pages='auto',
          page_fmt='{base}bgn{p}/', detail=True,
          detail_pat=r'hotpepper\.jp/(?!gstr00001/)[a-z]{2,4}\d{5,}'),
-    dict(name='ぐるなびブランド全ジャンル', kind='discover', industry='飲食', enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, tier=1,
+    dict(name='ぐるなびブランド全ジャンル', kind='discover', industry='飲食', enabled=False, tier=1,  # 2026-12-24 飲食停止（ユーザー指示）
          url='https://r.gnavi.co.jp/brand/category/izakaya/', detail_pat=r'/brand/[a-z0-9]+/?$',
          link_pat=r'/brand/category/([a-z]+)/',
          genre_fmt='https://r.gnavi.co.jp/brand/category/{g}/', pages=1, detail=True),
@@ -89,9 +89,9 @@ SOURCES = [
          url='https://jacds.gr.jp/member-hp/', pages=1, detail=False),
     # --- 2026-12-17 リスト供給拡大 ---
     # 比較ネット店舗数ランキングTOP50記事群（業種横断、店舗数+法人+公式HP表）
-    dict(name='比較ネットラーメン店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3126', pages=1),
-    dict(name='比較ネット居酒屋店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3132', pages=1),
-    dict(name='比較ネットハンバーガー店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3140', pages=1),
+    dict(name='比較ネットラーメン店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3126', pages=1),  # 2026-12-24 飲食停止（ユーザー指示）
+    dict(name='比較ネット居酒屋店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3132', pages=1),  # 2026-12-24 飲食停止（ユーザー指示）
+    dict(name='比較ネットハンバーガー店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3140', pages=1),  # 2026-12-24 飲食停止（ユーザー指示）
     dict(name='比較ネットフィットネス店舗数ランキング', kind='ranking_table', industry='フィットネス・健康', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3133', pages=1),
     dict(name='比較ネットエステ店舗数ランキング', kind='ranking_table', industry='美容・サロン', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3142', pages=1),
     dict(name='比較ネット塾店舗数ランキング', kind='ranking_table', industry='教育・スクール', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3128', pages=1),
@@ -99,8 +99,8 @@ SOURCES = [
     dict(name='比較ネットコンビニ店舗数ランキング', kind='ranking_table', industry='小売・専門店', tier=2, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3144', pages=1),
     # --- 2026-12-19 ソース強化（検索スニペットで表形式を確認済み・未検証） ---
     # 比較.netランキング記事の未登録分（同形式: ブランド/店舗数/FC募集/法人/公式HP）
-    dict(name='比較ネットカフェ店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3127', pages=1),
-    dict(name='比較ネット弁当店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3137', pages=1),
+    dict(name='比較ネットカフェ店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3127', pages=1),  # 2026-12-24 飲食停止（ユーザー指示）
+    dict(name='比較ネット弁当店舗数ランキング', kind='ranking_table', industry='飲食', tier=1, enabled=False, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3137', pages=1),  # 2026-12-24 飲食停止（ユーザー指示）
     dict(name='比較ネット買取店舗数ランキング', kind='ranking_table', industry='生活サービス・その他', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3129', pages=1),
     dict(name='比較ネットコインランドリー店舗数ランキング', kind='ranking_table', industry='生活サービス・その他', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3143', pages=1),
     # フランチャイズデータバンクの業態別FC比較記事（表: ブランド/店舗数。
@@ -142,7 +142,7 @@ SOURCES = [
     dict(name='比較ネットランキング発見6', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3142', pages=1),
     dict(name='比較ネットランキング発見7', kind='ranking_discover', industry='FCポータル', tier=1, enabled=True, url='https://www.fc-hikaku.net/dokuritsu_kaigyo/3129', pages=1),
     # 東京・首都圏・関西 小規模逆集計（美容以外へ拡大、東京2店舗以上）
-    dict(name='ホットペッパーグルメ東京逆集計', kind='chain_links', industry='飲食', tier=1, enabled=False  # 2026-12-24 飲食停止（ユーザー指示）, tokyo=True, url='https://www.hotpepper.jp/SA11/', pages='auto', page_fmt='{base}bgn{p}/', detail=True, detail_pat=r'hotpepper\.jp/(?!SA11/)[a-z]{2,4}\d{5,}'),
+    dict(name='ホットペッパーグルメ東京逆集計', kind='chain_links', industry='飲食', tier=1, enabled=False, tokyo=True, url='https://www.hotpepper.jp/SA11/', pages='auto', page_fmt='{base}bgn{p}/', detail=True, detail_pat=r'hotpepper\.jp/(?!SA11/)[a-z]{2,4}\d{5,}'),  # 2026-12-24 飲食停止（ユーザー指示）
     dict(name='エキテン東京フィットネス逆集計', kind='chain_links', industry='フィットネス・健康', tier=2, enabled=True, tokyo=True, url='https://www.ekiten.jp/cat_sports/tokyo/', pages='auto', page_fmt='{base}page{p}/', detail=False),
     dict(name='エキテン東京医療逆集計', kind='chain_links', industry='医療・ヘルスケア', tier=2, enabled=True, tokyo=True, url='https://www.ekiten.jp/cat_medical/tokyo/', pages='auto', page_fmt='{base}page{p}/', detail=False),
     dict(name='エキテン東京生活逆集計', kind='chain_links', industry='生活サービス・その他', tier=2, enabled=True, tokyo=True, url='https://www.ekiten.jp/cat_life/tokyo/', pages='auto', page_fmt='{base}page{p}/', detail=False),
