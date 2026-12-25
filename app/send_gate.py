@@ -2,15 +2,16 @@
 必須: 会社名(法人格含む)・業態分類・店舗数・年商推定根拠・公式URL・フォームURL。
 欠けた行は理由付きで除外。実送信の有効化はこのゲート通過分のみ。"""
 import csv, sys, json
-REQUIRED = ["会社名","業態分類","店舗数","年商推定根拠","公式URL","フォームURL"]
+REQUIRED = ["会社名","業態分類","店舗数","年商推定根拠","フォームURL"]
 CORP = ("株式会社","有限会社","合同会社","合資会社","合名会社")
 def gate(rows):
     ok, ng = [], []
     for r in rows:
         reasons = [f"{k}なし" for k in REQUIRED if not (r.get(k) or "").strip()]
-        name = (r.get("会社名") or "").strip()
-        if name and not any(c in name for c in CORP):
-            reasons.append("法人格なし（ブランド名・ポータルの疑い）")
+        import re
+        m = re.search(r"=(\d+)万円", r.get("年商推定根拠") or "")
+        if not m or int(m.group(1)) < 10000:
+            reasons.append("年商1億円未満見込み")
         (ng if reasons else ok).append((r, reasons))
     return ok, ng
 if __name__ == "__main__":
