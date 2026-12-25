@@ -37,7 +37,7 @@ def _cdp_close_pages():
     except Exception: pass
 
 BASE = Path(__file__).parent
-LOG_DIR = BASE / ".." / "logs" / "send_logs"; LOG_DIR.mkdir(exist_ok=True)
+LOG_DIR = BASE / ".." / "logs" / "send_logs"; LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 SENT_STATUSES = ("送信実行", "送信未確認", "手動送信（完了確認）", "手動送信（未確認）",
                  "送信失敗（エラー表示）")
