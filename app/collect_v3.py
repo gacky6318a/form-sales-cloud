@@ -50,6 +50,7 @@ EXCLUDE_DOMAINS = (
     'ekiten.jp', 'itp.ne.jp', 'mapion.co.jp', 'navitime.co.jp',
     'jalan.net', 'rurubu.jp', 'tripadvisor', 'yelp.', 'foursquare.com',
     'prtimes.jp', 'atpress.ne.jp', 'value-press.com', 'dreamnews.jp',
+    'mojeek.com', 'brave.com', 'duckduckgo.com',
 )
 
 
@@ -183,6 +184,10 @@ def decode_redirect(url):
 
 def search_urls(query, limit=8):
     engines = [
+        'https://www.mojeek.com/search?' + urllib.parse.urlencode(
+            {'q': query}),
+        'https://search.brave.com/search?' + urllib.parse.urlencode(
+            {'q': query, 'source': 'web'}),
         'https://www.bing.com/search?' + urllib.parse.urlencode(
             {'q': query, 'setlang': 'ja'}),
         'https://html.duckduckgo.com/html/?' + urllib.parse.urlencode(
@@ -274,6 +279,8 @@ def identify(company, brand):
             urls = search_urls(query)
         except Exception as e:
             return '', '', '', f'検索失敗:{type(e).__name__}'
+        print(f'  検索[{query}] {len(urls)}件: '
+              + ', '.join(domain_of(u) for u in urls[:5]))
         for url in urls:
             root = urllib.parse.urljoin(url, '/')
             if root in tried:
