@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""collect v3: 新規収集元から候補を集め、公式サイトとフォームを特定して
+台帳（候補／スクリーニング）へ記録する。GitHub Actionsで定期実行する。
+
+- 飲食は集めない（停止中）。指定業態のみ。
+- 出典ごとに取得・解析・新規・特定成功の件数を必ず出す。
+- 公式サイト特定は会社名またはブランド名が本文に一致する場合だけ採用。
+- 特定結果は成功・失敗ともスクリーニングへ記録し、次回繰り返さない。
+- 台帳記録に失敗したらそこで止まる。
+"""
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+
+JST = timezone(timedelta(hours=9))
+UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/126.0 Safari/537.36')
+ALLOWED = {'美容・サロン', '医療・ヘルスケア', '教育・スクール',
+           '生活サービス・その他', '小売・専門店', 'フィットネス・健康'}
+SECTION_INDUSTRY = [
+    ('外食', None),
+    ('小売', '小売・専門店'),
+    ('買取', '生活サービス・その他'),
+    ('教育', '教育・スクール'),
+    ('介護・福祉・医療', '医療・ヘルスケア'),
+    ('美容・健康・フィットネス', '美容・サロン'),
+    ('住まい・暮らし', '生活サービス・その他'),
+    ('無人店舗', '生活サービス・その他'),
+]
+FITNESS_WORDS = ('ジム', 'フィットネス', 'ヨガ', 'ピラティス', 'ボクシング',
+                 'キック', 'サーキット', 'パーソナル', 'スポーツ', 'ゴルフ',
+                 'スイミング', 'テニス', 'ダンス', 'ストレッチ')
+EXCLUDE_DOMAINS = (
+    'google.', 'bing.com', 'yahoo.co.jp', 'wikipedia.org', 'facebook.com',
+    'instagram.com', 'x.com', 'twitter.com', 'youtube.com', 'tiktok.com',
+    'fc-hikaku.net', 'entre-salon.jp', 'bizresearch.net', 'fc-research.com',
+    'franchise-compass.jp', 'tabelog.com', 'hotpepper.jp', 'gnavi.co.jp',
+    'rakuten.co.jp', 'amazon.co.jp', 'indeed.com', 'en-japan.com',
+    'mynavi.jp', 'rikunabi.com', 'townwork.net', 'baitoru.com',
+    'hatena.ne.jp', 'note.com', 'ameblo.jp', 'line.me', 'goo.ne.jp',
+    'ekiten.jp', 'itp.ne.jp', 'mapion.co.jp', 'navitime.co.jp',
+    'jalan.net', 'rurubu.jp', 'tripadvisor', 'yelp.', 'foursquare.com',
+    'prtimes.jp', 'atpress.ne.jp', 'value-press.com', 'dreamnews.jp',
+)
+
+
+def fetch(url, timeout=30):
+    req = urllib.request.Request(
+        url, headers={'User-Agent': UA, 'Accept-Language': 'ja'})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(3_000_000)
+        charset = resp.headers.get_content_charset() or 'utf-8'
+    return raw.decode(charset, errors='replace')
+
+
+def strip_tags(fragment):
+    text = re.sub(r'<script.*?</script>|<style.*?</style>', ' ',
+                  fragment, flags=re.S | re.I)
+    text = re.sub(r'<[^>]+>', ' ', text)
+    return re.sub(r'\s+', ' ', html.unescape(text)).strip()
+
+
+def domain_of(url):
+    try:
+        return urllib.parse.urlparse(
+            url or '').netloc.lower().removeprefix('www.')
+    except ValueError:
+        return ''
+
+
+def norm_name(name):
+    n = name or ''
+    for w in ('株式会社', '有限会社', '合同会社', '一般社団法人', '医療法人',
+              '学校法人', '社会福祉法人', '(株)', '（株）'):
+        n = n.replace(w, '')
+    n = re.sub(r'[\s　・･\-ー（）()【】\[\]]', '', n)
+    return n.lower()
+
+
+class BizresearchParser(HTMLParser):
+    """h2の業種見出しと、その下の表（ブランド/運営会社/…/店舗数）を拾う。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.section = ''
+        self.in_h2 = False
+        self.in_cell = False
+        self.cell = ''
+        self.row = None
+        self.rows = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'h2':
+            self.in_h2 = True
+            self.cell = ''
+        elif tag == 'tr':
+            self.row = []
+        elif tag in ('td', 'th') and self.row is not None:
+            self.in_cell = True
+            self.cell = ''
+
+    def handle_endtag(self, tag):
+        if tag == 'h2' and self.in_h2:
+            self.section = self.cell.strip()
+            self.in_h2 = False
+        elif tag in ('td', 'th') and self.in_cell:
+            self.row.append(re.sub(r'\s+', ' ', self.cell).strip())
+            self.in_cell = False
+        elif tag == 'tr' and self.row is not None:
+            if len(self.row) >= 7 and self.row[0] != 'ブランド名':
+                self.rows.append((self.section, self.row))
+            self.row = None
+
+    def handle_data(self, data):
+        if self.in_h2 or self.in_cell:
+            self.cell += data
+
+
+def industry_for(section, brand):
+    for key, industry in SECTION_INDUSTRY:
+        if key in section:
+            if industry == '美容・サロン' and any(
+                    w in brand for w in FITNESS_WORDS):
+                return 'フィットネス・健康'
+            return industry
+    return None
+
+
+def parse_bizresearch(page_html):
+    parser = BizresearchParser()
+    parser.feed(page_html)
+    out = []
+    for section, row in parser.rows:
+        brand = re.sub(r'▶.*$', '', row[0]).strip()
+        company = row[1].strip()
+        if company in ('－', '-', ''):
+            company = ''
+        m = re.match(r'([\d,]+)', row[6].strip())
+        stores = m.group(1).replace(',', '') if m else ''
+        industry = industry_for(section, brand)
+        if not brand or industry is None:
+            continue
+        out.append({'会社名': company, 'ブランド名': brand,
+                    '業態分類': industry, '店舗数': stores,
+                    'セグメント': 'A', '出典': 'ビズリサーチFC一覧'})
+    return out
+
+
+SOURCES = [
+    ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
+     parse_bizresearch),
+]
+
+
+def search_urls(query, limit=8):
+    url = 'https://www.bing.com/search?' + urllib.parse.urlencode(
+        {'q': query, 'setlang': 'ja'})
+    page = fetch(url)
+    urls = []
+    for m in re.finditer(
+            r'<li class="b_algo".*?<h2[^>]*>\s*<a[^>]+href="([^"]+)"',
+            page, re.S):
+        u = html.unescape(m.group(1))
+        d = domain_of(u)
+        if not d or any(x in d for x in EXCLUDE_DOMAINS):
+            continue
+        if u not in urls:
+            urls.append(u)
+        if len(urls) >= limit:
+            break
+    return urls
+
+
+def find_form_url(base_url, page_html):
+    """同一ドメインの問い合わせ／加盟フォーム候補リンクを探す。"""
+    base_domain = domain_of(base_url)
+    scored = []
+    for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+                         page_html, re.S | re.I):
+        href = html.unescape(m.group(1).strip())
+        label = strip_tags(m.group(2))
+        if href.startswith(('javascript:', 'mailto:', 'tel:', '#')):
+            continue
+        full = urllib.parse.urljoin(base_url, href)
+        if domain_of(full) != base_domain:
+            continue
+        hay = (full + ' ' + label).lower()
+        score = 0
+        if any(w in hay for w in ('franchise', '加盟', 'fc募集', '/fc')):
+            score += 3
+        if any(w in hay for w in ('contact', 'inquiry', '問い合わせ',
+                                  'お問い合わせ', '問合せ')):
+            score += 2
+        if 'form' in hay:
+            score += 1
+        if any(w in hay for w in ('recruit', '採用', '求人', 'entry')):
+            score -= 3
+        if score > 0:
+            scored.append((score, full))
+    scored.sort(key=lambda x: -x[0])
+    seen, out = set(), []
+    for _, u in scored:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out[:4]
+
+
+def has_form(page_html):
+    return bool(re.search(r'<form[\s>]', page_html, re.I)
+                and re.search(r'<(input|textarea|select)[\s>]',
+                              page_html, re.I))
+
+
+def extract_store_count(text):
+    best = None
+    for m in re.finditer(r'(?:全国|国内|直営|加盟店)?\s*(\d{1,4})\s*店舗',
+                         text or ''):
+        n = int(m.group(1))
+        if 2 <= n <= 5000 and (best is None or n > best):
+            best = n
+    return str(best) if best else ''
+
+
+def identify(company, brand):
+    """(公式URL, フォームURL, 店舗数補完, 理由) を返す。"""
+    queries = []
+    if company:
+        queries.append(f'{company} 公式')
+    if brand and brand != company:
+        queries.append(f'{brand} {company} 公式'.strip())
+    tried = set()
+    for query in queries:
+        try:
+            urls = search_urls(query)
+        except Exception as e:
+            return '', '', '', f'検索失敗:{type(e).__name__}'
+        for url in urls:
+            root = urllib.parse.urljoin(url, '/')
+            if root in tried:
+                continue
+            tried.add(root)
+            try:
+                page = fetch(url)
+            except Exception:
+                continue
+            text_n = norm_name(strip_tags(page))
+            core_c, core_b = norm_name(company), norm_name(brand)
+            if not ((core_c and len(core_c) >= 2 and core_c in text_n)
+                    or (core_b and len(core_b) >= 3 and core_b in text_n)):
+                continue
+            stores = extract_store_count(strip_tags(page))
+            for form_url in find_form_url(url, page):
+                try:
+                    form_page = fetch(form_url)
+                except Exception:
+                    continue
+                if has_form(form_page):
+                    return root, form_url, stores, ''
+                time.sleep(0.5)
+            return root, '', stores, 'フォーム未発見'
+    return '', '', '', '公式サイト未特定'
+
+
+class Ledger:
+    def __init__(self, webhook_url, token):
+        self.url = webhook_url
+        self.token = token
+
+    def read_tab(self, tab):
+        qs = urllib.parse.urlencode(
+            {'action': 'read', 'tab': tab, 'token': self.token})
+        url = self.url + ('&' if '?' in self.url else '?') + qs
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            result = json.loads(resp.read().decode('utf-8'))
+        if not result.get('ok') or 'rows' not in result:
+            raise RuntimeError(f'台帳読み取り応答が不正: {str(result)[:200]}')
+        return [['' if c is None else str(c) for c in row]
+                for row in result['rows']]
+
+    def append(self, tab, rows):
+        if not rows:
+            return
+        payload = json.dumps(
+            {'token': self.token,
+             'batches': [{'tab': tab, 'rows': rows}]},
+            ensure_ascii=False).encode('utf-8')
+        last = None
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(
+                    self.url, data=payload,
+                    headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    result = json.loads(resp.read().decode('utf-8'))
+                if result.get('ok'):
+                    return
+                last = RuntimeError(f'台帳追記が ok でない: {result}')
+            except Exception as e:
+                last = e
+            time.sleep(2 * (attempt + 1))
+        raise RuntimeError(f'台帳記録に失敗（{tab} {len(rows)}行）: {last}')
+
+
+def known_keys(candidate_rows, screening_rows):
+    keys = set()
+    for rows in (candidate_rows, screening_rows):
+        for row in rows[1:]:
+            row = row + [''] * (13 - len(row))
+            for name in (row[1], row[2]):
+                if name.strip():
+                    keys.add(norm_name(name))
+    return keys
+
+
+def identify_pool(screening_rows, limit, retry_failed=False):
+    """既存スクリーニングの要確認（飲食以外・公式/フォーム不足）を
+    古い順に拾う。collect-v3で試行済みの会社は繰り返さない。"""
+    attempted = set()
+    latest = {}
+    for row in screening_rows[1:]:
+        row = row + [''] * (13 - len(row))
+        company = row[1].strip() or row[2].strip()
+        if not company:
+            continue
+        if 'collect-v3' in row[11]:
+            attempted.add(norm_name(company))
+        latest[norm_name(company)] = row
+    pool = []
+    for key, row in latest.items():
+        if key in attempted and not retry_failed:
+            continue
+        if row[3].strip() not in ALLOWED:
+            continue
+        if row[7].strip() and row[8].strip():
+            continue
+        if row[10].strip() not in ('要確認', ''):
+            continue
+        stores = row[4].strip()
+        if stores.isdigit() and int(stores) >= 50:
+            continue
+        pool.append(row)
+    pool.sort(key=lambda r: r[0])
+    return pool[:limit]
+
+
+def candidate_row(cand, when):
+    key = 'collect:' + hashlib.sha1(
+        f"{cand['会社名']}|{cand['ブランド名']}|{cand['出典']}".encode()
+    ).hexdigest()[:16]
+    return [when, cand['会社名'], cand['ブランド名'], cand['業態分類'],
+            cand['店舗数'], '', cand['セグメント'], '', '',
+            '対象候補' if cand['店舗数'] else '要店舗数確認',
+            'collect-v3新規収集', cand['出典'], key]
+
+
+def screening_row(company, brand, industry, stores, segment,
+                  official, form, note, when):
+    key = 'collect:' + hashlib.sha1(
+        f'{company}|{brand}|{when}|{note}'.encode()).hexdigest()[:16]
+    ready = bool(official and form and stores.isdigit()
+                 and int(stores) < 50)
+    return [when, company, brand, industry, stores, '', segment,
+            official, form, '', '送信可能' if ready else '要確認',
+            note, key]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--identify-limit', type=int, default=60)
+    ap.add_argument('--retry-failed', action='store_true')
+    args = ap.parse_args(argv)
+
+    webhook = os.environ.get('SHEET_WEBHOOK_URL', '')
+    token = os.environ.get('SHEET_TOKEN', '')
+    if not webhook or not token:
+        print('!!! SHEET_WEBHOOK_URL / SHEET_TOKEN が未設定。停止する。')
+        return 2
+    ledger = Ledger(webhook, token)
+    when = datetime.now(JST).strftime('%Y-%m-%d %H:%M')
+
+    cand_rows = ledger.read_tab('候補')
+    scr_rows = ledger.read_tab('スクリーニング')
+    known = known_keys(cand_rows, scr_rows)
+    print(f'台帳: 候補{len(cand_rows) - 1}行 '
+          f'スクリーニング{len(scr_rows) - 1}行 既知キー{len(known)}')
+
+    new_candidates = []
+    for name, url, parser in SOURCES:
+        try:
+            parsed = parser(fetch(url))
+        except Exception as e:
+            print(f'出典 {name}: 取得失敗 {type(e).__name__}: {e}')
+            continue
+        fresh = [c for c in parsed
+                 if norm_name(c['会社名'] or c['ブランド名']) not in known
+                 and norm_name(c['ブランド名']) not in known]
+        for c in fresh:
+            known.add(norm_name(c['会社名'] or c['ブランド名']))
+            known.add(norm_name(c['ブランド名']))
+        new_candidates.extend(fresh)
+        print(f'出典 {name}: 解析{len(parsed)}件 新規{len(fresh)}件')
+    if new_candidates and not args.dry_run:
+        ledger.append('候補', [candidate_row(c, when)
+                               for c in new_candidates])
+        print(f'候補タブへ{len(new_candidates)}行記録')
+
+    targets = []
+    for c in new_candidates:
+        if c['店舗数'].isdigit() and int(c['店舗数']) >= 50:
+            continue
+        targets.append({'会社名': c['会社名'],
+                        'ブランド名': c['ブランド名'],
+                        '業態分類': c['業態分類'], '店舗数': c['店舗数'],
+                        'セグメント': c['セグメント']})
+    pool = identify_pool(scr_rows,
+                         max(0, args.identify_limit - len(targets)),
+                         args.retry_failed)
+    for row in pool:
+        targets.append({'会社名': row[1].strip(),
+                        'ブランド名': row[2].strip(),
+                        '業態分類': row[3].strip(),
+                        '店舗数': row[4].strip(),
+                        'セグメント': row[6].strip() or 'B'})
+    targets = targets[:args.identify_limit]
+    print(f'特定対象: {len(targets)}社')
+
+    results = []
+    stats = {'送信可能': 0, '公式のみ': 0, '未特定': 0}
+    for i, t in enumerate(targets, 1):
+        official, form, stores_found, reason = identify(
+            t['会社名'], t['ブランド名'])
+        stores = t['店舗数'] or stores_found
+        if official and form and stores.isdigit() and int(stores) < 50:
+            note = 'collect-v3特定成功'
+            stats['送信可能'] += 1
+        elif official:
+            note = f'collect-v3特定一部:{reason or "店舗数不明"}'
+            stats['公式のみ'] += 1
+        else:
+            note = f'collect-v3特定失敗:{reason}'
+            stats['未特定'] += 1
+        results.append(screening_row(
+            t['会社名'] or t['ブランド名'], t['ブランド名'],
+            t['業態分類'], stores, t['セグメント'],
+            official, form, note, when))
+        print(f'[{i}/{len(targets)}] {t["会社名"] or t["ブランド名"]}: '
+              f'{note} 店舗数={stores or "?"}')
+        if not args.dry_run and len(results) >= 10:
+            ledger.append('スクリーニング', results)
+            results = []
+        time.sleep(1)
+    if results and not args.dry_run:
+        ledger.append('スクリーニング', results)
+    print(f'特定結果: 送信可能{stats["送信可能"]}社 '
+          f'公式のみ{stats["公式のみ"]}社 未特定{stats["未特定"]}社'
+          f'{"（dry-run: 記録なし）" if args.dry_run else ""}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
