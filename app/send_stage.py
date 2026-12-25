@@ -260,11 +260,11 @@ def run_stage(cfg=None, now=None, runner=None, mail_runner=None,
           f'確定リストのみ）')
     try:
         rc = runner([sys.executable, str(APP / 'sender.py'), str(today_csv),
-                     '--submit', '--cdp', '--unattended'],
+                     '--submit', '--unattended'],
                     timeout=int(cfg.get('cycle_seconds') or 600))
     except TypeError:
         rc = runner([sys.executable, str(APP / 'sender.py'), str(today_csv),
-                     '--submit', '--cdp', '--unattended'])
+                     '--submit', '--unattended'])
     print(f'sender.py 終了 (code={rc})')
 
     if cfg.get('mail_check_after'):

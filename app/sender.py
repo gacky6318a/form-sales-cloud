@@ -374,7 +374,7 @@ def run(target_csv, submit=False, limit=0, assist=False, cdp=False, no_skip=Fals
             attempts.append({})
             for extra in attempts:
                 try:
-                    browser = pw.chromium.launch(**{**launch_kw, **extra, "headless": False})
+                    browser = pw.chromium.launch(**{**launch_kw, **extra, "headless": os.environ.get("FORM_SALES_HEADLESS") == "1"})
                     break
                 except Exception as e:
                     errs.append(str(extra) + ": " + str(e)[:150])
