@@ -161,21 +161,51 @@ SOURCES = [
 ]
 
 
+def decode_redirect(url):
+    """検索エンジンのリダイレクトリンクを実URLへ戻す。"""
+    try:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    except ValueError:
+        return url
+    if 'uddg' in qs:
+        return qs['uddg'][0]
+    u = qs.get('u', [''])[0]
+    if u.startswith('a1'):
+        import base64
+        raw = u[2:]
+        raw += '=' * (-len(raw) % 4)
+        try:
+            return base64.urlsafe_b64decode(raw).decode('utf-8', 'replace')
+        except Exception:
+            return url
+    return url
+
+
 def search_urls(query, limit=8):
-    url = 'https://www.bing.com/search?' + urllib.parse.urlencode(
-        {'q': query, 'setlang': 'ja'})
-    page = fetch(url)
+    engines = [
+        'https://www.bing.com/search?' + urllib.parse.urlencode(
+            {'q': query, 'setlang': 'ja'}),
+        'https://html.duckduckgo.com/html/?' + urllib.parse.urlencode(
+            {'q': query}),
+    ]
     urls = []
-    for m in re.finditer(
-            r'<li class="b_algo".*?<h2[^>]*>\s*<a[^>]+href="([^"]+)"',
-            page, re.S):
-        u = html.unescape(m.group(1))
-        d = domain_of(u)
-        if not d or any(x in d for x in EXCLUDE_DOMAINS):
+    for engine_url in engines:
+        try:
+            page = fetch(engine_url)
+        except Exception:
             continue
-        if u not in urls:
-            urls.append(u)
-        if len(urls) >= limit:
+        for m in re.finditer(r'href="([^"]+)"', page):
+            u = decode_redirect(html.unescape(m.group(1)))
+            if not u.startswith('http'):
+                continue
+            d = domain_of(u)
+            if not d or any(x in d for x in EXCLUDE_DOMAINS):
+                continue
+            if u not in urls:
+                urls.append(u)
+            if len(urls) >= limit:
+                return urls
+        if urls:
             break
     return urls
 
