@@ -3,7 +3,7 @@
 送信リスト（会社名・フォームURL）にスクリーニング（業態・店舗数・公式URL）を
 会社名で突き合わせ、年商推定根拠（業態別1店舗平均×店舗数）を付ける。
 出力: data/targets_ready.csv。秘密情報は環境変数（GitHub Secrets）。"""
-import csv, json
+import csv, json, os
 from pathlib import Path
 from rebuild_pressed import read_tab
 
@@ -37,6 +37,8 @@ def main():
             "年商推定根拠": basis, "公式URL": s.get("公式サイトURL", ""),
             "フォームURL": r.get("フォームURL", "") or s.get("フォームURL", ""),
             "セグメント": r.get("セグメント", ""),
+            "件名": "",
+            "本文": os.environ.get("COPY_B" if r.get("セグメント") == "B" else "COPY_A", ""),
         })
     out = Path(__file__).parent.parent / "data" / "targets_ready.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
