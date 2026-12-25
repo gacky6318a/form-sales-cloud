@@ -38,3 +38,15 @@ jobs:
           SENDER_CONFIG_JSON: ${{ secrets.SENDER_CONFIG_JSON }}
           FORM_SALES_HEADLESS: "1"
         run: python app/send_stage.py
+
+      - name: 送信結果を台帳へ記録
+        if: ${{ inputs.dry_run != true }}
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: python app/sync_send_log.py
+
+
+
+
+
