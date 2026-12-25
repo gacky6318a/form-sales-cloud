@@ -156,7 +156,160 @@ def parse_bizresearch(page_html):
     return out
 
 
+# ---------- 協会・業界団体の会員名簿 ----------
+class TableParser(HTMLParser):
+    """表の行を (セル文字列, セル内リンク) で拾う汎用パーサ。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self.row = None
+        self.cell = None
+        self.links = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'tr':
+            self.row = []
+        elif tag in ('td', 'th') and self.row is not None:
+            self.cell = ''
+            self.links = []
+        elif tag == 'a' and self.cell is not None:
+            href = dict(attrs).get('href', '')
+            if href:
+                self.links.append(href)
+
+    def handle_endtag(self, tag):
+        if tag in ('td', 'th') and self.cell is not None:
+            self.row.append((re.sub(r'\s+', ' ', self.cell).strip(),
+                             self.links))
+            self.cell = None
+        elif tag == 'tr' and self.row is not None:
+            if self.row:
+                self.rows.append(self.row)
+            self.row = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell += data
+
+
+def parse_table(page_html):
+    parser = TableParser()
+    parser.feed(page_html)
+    return parser.rows
+
+
+RESTAURANT_WORDS = ('飲食', 'レストラン', 'ラーメン', 'カレー', '寿司',
+                    '焼肉', '居酒屋', 'カフェ', '喫茶', 'ベーカリー',
+                    'ファストフード', '定食', 'うどん', 'そば', '弁当',
+                    'ハンバーガー', 'ピザ', 'スイーツ', '洋菓子', '和菓子')
+INDUSTRY_KEYWORDS = [
+    ('フィットネス・健康', ('フィットネス', 'ジム', 'スポーツクラブ',
+                            'ヨガ', 'ピラティス', 'スイミング')),
+    ('教育・スクール', ('学習塾', '教育', 'スクール', '教室', '保育',
+                        '幼児', '学童', '英会話')),
+    ('美容・サロン', ('美容', '理容', 'エステ', 'ネイル', 'まつ毛',
+                      '脱毛', 'サロン')),
+    ('医療・ヘルスケア', ('医療', '介護', '福祉', '整骨', '整体',
+                          'リラクゼーション', 'デイサービス')),
+    ('小売・専門店', ('小売', '専門店', 'コンビニエンス', 'ドラッグ',
+                      'スーパー', 'ホームセンター', '書店', '販売')),
+    ('生活サービス・その他', ('クリーニング', 'リフォーム', '塗装',
+                              '買取', 'リユース', 'レンタカー',
+                              '自動車', '不動産', '家事', '清掃',
+                              '修理', 'サービス')),
+]
+
+
+def classify_business(text):
+    if any(w in text for w in RESTAURANT_WORDS):
+        return None
+    for industry, words in INDUSTRY_KEYWORDS:
+        if any(w in text for w in words):
+            return industry
+    return None
+
+
+def parse_jfa(page_html):
+    """日本フランチャイズチェーン協会 正会員・準会員（公式URL付き）。"""
+    out = []
+    for row in parse_table(page_html):
+        if len(row) < 2:
+            continue
+        company_cell, links = row[0]
+        chain_cell = row[1][0]
+        company = re.split(r'\s{2,}|(?<=[）\)])\s', company_cell)[0].strip()
+        company = re.sub(r'^[（(]株[）)]', '株式会社', company)
+        company = re.sub(r'[（(]株[）)]$', '株式会社', company)
+        if not company or company in ('企業名',) or '協会' in company:
+            continue
+        # 英文社名が続く場合は日本語部分だけ残す
+        m = re.match(r'^(.+?[）\)])\s*[A-Z]', company)
+        if m:
+            company = m.group(1)
+        industry = classify_business(chain_cell)
+        if industry is None:
+            continue
+        brand = chain_cell.split(' ')[0].strip()
+        official = ''
+        for link in links:
+            if link.startswith('http') and 'jfa-fc.or.jp' not in link:
+                official = link
+                break
+        out.append({'会社名': company, 'ブランド名': brand,
+                    '業態分類': industry, '店舗数': '',
+                    'セグメント': 'A', '出典': '日本フランチャイズチェーン協会',
+                    '公式URL': official})
+    return out
+
+
+def parse_jja(page_html):
+    """全国学習塾協会 正会員名簿（会員番号/会社名/住所/電話）。"""
+    out = []
+    for row in parse_table(page_html):
+        if len(row) < 2:
+            continue
+        if not re.fullmatch(r'\d{6,}', row[0][0].strip()):
+            continue
+        company = row[1][0].strip()
+        if not company:
+            continue
+        out.append({'会社名': company, 'ブランド名': company,
+                    '業態分類': '教育・スクール', '店舗数': '',
+                    'セグメント': 'B', '出典': '全国学習塾協会',
+                    '公式URL': ''})
+    return out
+
+
+def parse_ajesthe(page_html):
+    """日本エステティック協会 法人会員（学校法人は除く）。"""
+    out = []
+    seen = set()
+    for row in parse_table(page_html):
+        if not row:
+            continue
+        company = row[0][0].strip()
+        if not company or company in seen:
+            continue
+        if '学校法人' in company or '住所' in company or '電話' in company:
+            continue
+        if not re.search(r'(株式会社|有限会社|合同会社)', company):
+            continue
+        seen.add(company)
+        out.append({'会社名': company, 'ブランド名': company,
+                    '業態分類': '美容・サロン', '店舗数': '',
+                    'セグメント': 'B', '出典': '日本エステティック協会',
+                    '公式URL': ''})
+    return out
+
+
 SOURCES = [
+    ('日本フランチャイズチェーン協会',
+     'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
+    ('全国学習塾協会', 'https://jja.or.jp/member-list/regular-members/',
+     parse_jja),
+    ('日本エステティック協会', 'https://ajesthe.jp/about/corporate/',
+     parse_ajesthe),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
 ]
@@ -314,8 +467,23 @@ def extract_store_count(text):
     return str(best) if best else ''
 
 
-def identify(company, brand):
+def identify(company, brand, known_official=''):
     """(公式URL, フォームURL, 店舗数補完, 理由) を返す。"""
+    if known_official:
+        try:
+            page = fetch(known_official)
+        except Exception:
+            page = ''
+        if page:
+            stores = extract_store_count(strip_tags(page))
+            for form_url in find_form_url(known_official, page):
+                try:
+                    form_page = fetch(form_url)
+                except Exception:
+                    continue
+                if has_form(form_page):
+                    return known_official, form_url, stores, ''
+            return known_official, '', stores, 'フォーム未発見'
     queries = []
     if company:
         queries.append(f'{company} 公式')
@@ -445,7 +613,7 @@ def candidate_row(cand, when):
         f"{cand['会社名']}|{cand['ブランド名']}|{cand['出典']}".encode()
     ).hexdigest()[:16]
     return [when, cand['会社名'], cand['ブランド名'], cand['業態分類'],
-            cand['店舗数'], '', cand['セグメント'], '', '',
+            cand['店舗数'], '', cand['セグメント'], cand.get('公式URL', ''), '',
             '対象候補' if cand['店舗数'] else '要店舗数確認',
             'collect-v3新規収集', cand['出典'], key]
 
@@ -509,7 +677,8 @@ def main(argv=None):
         targets.append({'会社名': c['会社名'],
                         'ブランド名': c['ブランド名'],
                         '業態分類': c['業態分類'], '店舗数': c['店舗数'],
-                        'セグメント': c['セグメント']})
+                        'セグメント': c['セグメント'],
+                        '公式URL': c.get('公式URL', '')})
     pool = identify_pool(scr_rows,
                          max(0, args.identify_limit - len(targets)),
                          args.retry_failed)
@@ -518,7 +687,8 @@ def main(argv=None):
                         'ブランド名': row[2].strip(),
                         '業態分類': row[3].strip(),
                         '店舗数': row[4].strip(),
-                        'セグメント': row[6].strip() or 'B'})
+                        'セグメント': row[6].strip() or 'B',
+                        '公式URL': row[7].strip()})
     targets = targets[:args.identify_limit]
     print(f'特定対象: {len(targets)}社')
 
@@ -526,7 +696,7 @@ def main(argv=None):
     stats = {'送信可能': 0, '公式のみ': 0, '未特定': 0}
     for i, t in enumerate(targets, 1):
         official, form, stores_found, reason = identify(
-            t['会社名'], t['ブランド名'])
+            t['会社名'], t['ブランド名'], t.get('公式URL', ''))
         stores = t['店舗数'] or stores_found
         if official and form and stores.isdigit() and int(stores) < 50:
             note = 'collect-v3特定成功'
