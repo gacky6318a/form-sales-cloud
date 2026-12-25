@@ -42,7 +42,7 @@ jobs:
         run: python app/send_stage.py
 
       - name: 送信結果を台帳へ記録
-        if: ${{ inputs.dry_run != true }}
+        if: ${{ always() && inputs.dry_run != true }}
         env:
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
