@@ -232,6 +232,11 @@ def classify_business(text):
 
 def parse_jfa(page_html):
     """日本フランチャイズチェーン協会 正会員・準会員（公式URL付き）。"""
+    for marker in ('研究会員一覧', '賛助会員一覧', '研究会員(一般)'):
+        idx = page_html.find(marker)
+        if idx > 0:
+            page_html = page_html[:idx]
+            break
     out = []
     for row in parse_table(page_html):
         if len(row) < 2:
@@ -244,9 +249,7 @@ def parse_jfa(page_html):
         if not company or company in ('企業名',) or '協会' in company:
             continue
         # 英文社名が続く場合は日本語部分だけ残す
-        m = re.match(r'^(.+?[）\)])\s*[A-Z]', company)
-        if m:
-            company = m.group(1)
+        company = re.split(r'\s+(?=[A-Z][A-Za-z])', company)[0].strip()
         industry = classify_business(chain_cell)
         if industry is None:
             continue
@@ -459,8 +462,15 @@ def has_form(page_html):
 
 def extract_store_count(text):
     best = None
-    for m in re.finditer(r'(?:全国|国内|直営|加盟店)?\s*(\d{1,4})\s*店舗',
+    for m in re.finditer(r'(?:店舗数|教室数|施設数)\s*[:：]\s*(\d{1,4})',
                          text or ''):
+        n = int(m.group(1))
+        if 2 <= n <= 5000 and (best is None or n > best):
+            best = n
+    for m in re.finditer(
+            r'(?:全国|国内|直営|加盟店|店舗数|教室数)?\s*[:：]?\s*'
+            r'(\d{1,4})\s*(?:店舗|教室|校|拠点|施設)',
+            text or ''):
         n = int(m.group(1))
         if 2 <= n <= 5000 and (best is None or n > best):
             best = n
@@ -476,11 +486,19 @@ def identify(company, brand, known_official=''):
             page = ''
         if page:
             stores = extract_store_count(strip_tags(page))
-            for form_url in find_form_url(known_official, page):
+            candidates = find_form_url(known_official, page)
+            for path in ('/contact/', '/contact', '/inquiry/', '/inquiry',
+                         '/franchise/', '/fc/', '/company/', '/about/'):
+                u = urllib.parse.urljoin(known_official, path)
+                if u not in candidates:
+                    candidates.append(u)
+            for form_url in candidates:
                 try:
                     form_page = fetch(form_url)
                 except Exception:
                     continue
+                if not stores:
+                    stores = extract_store_count(strip_tags(form_page))
                 if has_form(form_page):
                     return known_official, form_url, stores, ''
             return known_official, '', stores, 'フォーム未発見'
