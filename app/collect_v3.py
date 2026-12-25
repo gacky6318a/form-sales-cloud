@@ -232,8 +232,10 @@ def classify_business(text):
 
 def parse_jfa(page_html):
     """日本フランチャイズチェーン協会 正会員・準会員（公式URL付き）。"""
-    for marker in ('研究会員一覧', '賛助会員一覧', '研究会員(一般)'):
-        idx = page_html.find(marker)
+    # ナビ内の言及で切らないよう、準会員一覧より後ろの研究会員で切る
+    jun = page_html.rfind('準会員一覧')
+    for marker in ('研究会員一覧', '賛助会員一覧'):
+        idx = page_html.find(marker, jun if jun > 0 else 0)
         if idx > 0:
             page_html = page_html[:idx]
             break
@@ -502,6 +504,8 @@ def identify(company, brand, known_official=''):
                 if has_form(form_page):
                     return known_official, form_url, stores, ''
             return known_official, '', stores, 'フォーム未発見'
+    if not known_official:
+        return '', '', '', '公式URLなし（検索経路は不使用）'
     queries = []
     if company:
         queries.append(f'{company} 公式')
@@ -707,6 +711,7 @@ def main(argv=None):
                         '店舗数': row[4].strip(),
                         'セグメント': row[6].strip() or 'B',
                         '公式URL': row[7].strip()})
+    targets.sort(key=lambda t: 0 if t.get('公式URL') else 1)
     targets = targets[:args.identify_limit]
     print(f'特定対象: {len(targets)}社')
 
