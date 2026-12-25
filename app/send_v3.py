@@ -127,9 +127,14 @@ class Ledger:
                 for row in result['rows']]
 
     def pressed_keys(self):
-        """押下済み（送信実行・未確認・失敗）の会社キー集合。永久に除外。"""
+        """押下済み（送信実行・未確認・失敗）の会社キー集合。永久に除外。
+        ただし「ボタン未発見」「ページを開けない」は押していないので
+        除外しない（2026-12-25初回実行で送信失敗として記録された分の救済）。"""
         keys = set()
         for row in self.read_tab('送信ログ')[1:]:
+            detail = row[4] if len(row) > 4 else ''
+            if 'ボタン未発見' in detail or 'ページを開けない' in detail:
+                continue
             if len(row) >= 4 and row[3].strip() in PRESSED_STATUSES:
                 if row[1].strip():
                     keys.add(row[1].strip())
@@ -441,7 +446,8 @@ def fill_form(page, values):
 def find_submit(page):
     buttons = page.locator(
         'input[type="submit"], button[type="submit"], button, '
-        'input[type="button"], a')
+        'input[type="button"], input[type="image"], a, [role="button"], '
+        'div[onclick], span[onclick]')
     best, best_score = None, -1
     for i in range(min(buttons.count(), 60)):
         b = buttons.nth(i)
@@ -449,17 +455,20 @@ def find_submit(page):
             if not b.is_visible():
                 continue
             text = (b.inner_text(timeout=500) or
-                    b.get_attribute('value') or '').strip()
+                    b.get_attribute('value') or
+                    b.get_attribute('alt') or '').strip()
         except Exception:
+            continue
+        if len(text) > 30:
             continue
         score = -1
         if re.fullmatch(r'送信(する)?', text):
             score = 100
         elif '送信' in text and '確認' not in text:
             score = 80
-        elif re.search(r'確認画面|入力内容を確認|次へ|進む', text):
+        elif re.search(r'確認画面|入力内容を確認|内容を確認|確認する|次へ|進む', text):
             score = 50
-        elif re.search(r'申し込|問い合わせる|相談する', text):
+        elif re.search(r'申し込|問い合わせる|相談する|エントリー|資料請求', text):
             score = 40
         if score > best_score:
             best, best_score = b, score
@@ -489,9 +498,16 @@ def send_one(page, row, values):
         page.goto(url, wait_until='domcontentloaded', timeout=30000)
         page.wait_for_timeout(800)
     except Exception as e:
-        return '送信失敗', f'ページを開けない: {type(e).__name__}'
-    html = page.content()
-    if CAPTCHA_PAT.search(html):
+        return '未送信', f'ページを開けない: {type(e).__name__}'
+    # reCAPTCHAは「見えるチェック欄」がある場合だけ手動キュー。
+    # v3（不可視）のスクリプトが入っているだけでは止めない。
+    captcha_visible = page.evaluate(r"""
+      () => [...document.querySelectorAll(
+        '.g-recaptcha, iframe[src*="recaptcha"], .h-captcha, .cf-turnstile')]
+        .some(e => { const r = e.getBoundingClientRect();
+                     return r.width > 50 && r.height > 30; })
+    """)
+    if captcha_visible:
         return '手動キュー（reCAPTCHA）', 'reCAPTCHA検出'
     text = page.inner_text('body')[:4000]
     if NO_SALES_PAT.search(text):
@@ -501,12 +517,26 @@ def send_one(page, row, values):
         return '入力不完全', '必須欄未入力: ' + '、'.join(unfilled[:5])
     button = find_submit(page)
     if button is None:
-        return '送信失敗', '送信ボタン未発見'
-    try:
-        button.click(timeout=5000)
+        # ボタンが見つからなくても、入力欄のあるフォームがあれば
+        # ブラウザ標準の送信（検証付き）を試す
+        submitted = page.evaluate(r"""
+          () => {
+            const forms = [...document.querySelectorAll('form')]
+              .filter(f => f.querySelector('textarea, input[type="email"]'));
+            if (!forms.length) return false;
+            forms[0].requestSubmit();
+            return true;
+          }
+        """)
+        if not submitted:
+            return '未送信', '送信ボタン未発見'
         page.wait_for_timeout(2500)
-    except Exception as e:
-        return '送信未確認', f'押下時エラー: {type(e).__name__}'
+    else:
+        try:
+            button.click(timeout=5000)
+            page.wait_for_timeout(2500)
+        except Exception as e:
+            return '送信未確認', f'押下時エラー: {type(e).__name__}'
     # 確認画面なら、もう一度送信ボタンを押す
     text = page.inner_text('body')[:4000]
     if not SUCCESS_PAT.search(text) and not ERROR_PAT.search(text):
