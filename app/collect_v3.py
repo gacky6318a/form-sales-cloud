@@ -231,14 +231,7 @@ def classify_business(text):
 
 
 def parse_jfa(page_html):
-    """日本フランチャイズチェーン協会 正会員・準会員（公式URL付き）。"""
-    # ナビ内の言及で切らないよう、準会員一覧より後ろの研究会員で切る
-    jun = page_html.rfind('準会員一覧')
-    for marker in ('研究会員一覧', '賛助会員一覧'):
-        idx = page_html.find(marker, jun if jun > 0 else 0)
-        if idx > 0:
-            page_html = page_html[:idx]
-            break
+    """日本フランチャイズチェーン協会 会員（公式URL付き）。全区分を解析しゲートで絞る。"""
     out = []
     for row in parse_table(page_html):
         if len(row) < 2:
