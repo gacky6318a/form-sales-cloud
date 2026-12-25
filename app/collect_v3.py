@@ -658,6 +658,12 @@ def identify_pool(screening_rows, limit, retry_failed=False):
         stores = row[4].strip()
         if stores.isdigit() and int(stores) >= 50:
             continue
+        # スポーツリーグのクラブや数字だけの行はチェーンではない
+        if domain_of(row[7]) in ('bleague.jp', 'jleague.jp', 'npb.jp',
+                                 'vleague.jp', 'tenki.jp'):
+            continue
+        if re.fullmatch(r'[0-9０-９]+', row[1].strip()):
+            continue
         pool.append(row)
     pool.sort(key=lambda r: r[0])
     return pool[:limit]
