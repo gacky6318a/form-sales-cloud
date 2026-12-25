@@ -143,6 +143,38 @@ class Ledger:
                     keys.add(d)
         return keys
 
+    def manual_keys(self):
+        """人力・架電リストに既にある会社のキー集合（重複追加防止）。"""
+        keys = set()
+        for row in self.read_tab('人力・架電リスト')[1:]:
+            if len(row) > 1 and row[1].strip():
+                keys.add(row[1].strip())
+            if len(row) > 5:
+                d = domain_of(row[5])
+                if d:
+                    keys.add(d)
+        return keys
+
+    def record_manual(self, row, reason):
+        """自動送信できなかった会社を人力・架電リストへ即追加する。
+        列: ブランド名/会社名/ソースURL/ブランドURL/会社URL/フォームURL/
+        電話/理由/進捗1/進捗2/進捗3/フォーム回答有無"""
+        payload = json.dumps(
+            {'token': self.token,
+             'batches': [{'tab': '人力・架電リスト',
+                          'rows': [['', row['会社名'], '',
+                                    row.get('公式URL', ''), '',
+                                    row['フォームURL'], '', reason,
+                                    '', '', '', 'FALSE']]}]},
+            ensure_ascii=False).encode('utf-8')
+        req = urllib.request.Request(
+            self.url, data=payload,
+            headers={'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            result = json.loads(resp.read().decode('utf-8'))
+        if not result.get('ok'):
+            raise RuntimeError(f'人力リスト追記が ok でない: {result}')
+
     def record(self, company, form_url, status, detail):
         """1社分を即記録する。3回試して駄目なら例外。"""
         when = datetime.now(JST).strftime('%Y-%m-%d %H:%M')
@@ -584,6 +616,7 @@ def main(argv=None):
                 continue
 
     ledger = None
+    manual_keys = set()
     if not args.no_sheet:
         webhook = os.environ.get('SHEET_WEBHOOK_URL', '')
         token = os.environ.get('SHEET_TOKEN', '')
@@ -597,6 +630,12 @@ def main(argv=None):
         except Exception as e:
             print(f'!!! 台帳を読めないため終了します（二重送信防止）: {e}')
             return 2
+        try:
+            manual_keys = ledger.manual_keys()
+        except Exception as e:
+            # 台帳の受け口が人力タブを知らない間はここで失敗する。
+            # 送信は止めず、人力反映は sync_manual.py 側で行う。
+            print(f'人力リストを読めません（反映は後段で行います）: {e}')
 
     if args.targets == 'sheet':
         if ledger is None:
@@ -689,6 +728,22 @@ def main(argv=None):
                           '未記録はこの1社だけです。')
                     browser.close()
                     return 3
+                # 自動送信できなかった会社は人力・架電リストへ即連動
+                # （reCAPTCHA・入力不完全・検証NG・未送信。押下済みと
+                # 営業お断りは入れない）
+                if status in ('手動キュー（reCAPTCHA）', '入力不完全',
+                              '検証NG', '未送信'):
+                    key = domain_of(row['フォームURL'])
+                    if row['会社名'] not in manual_keys and key not in manual_keys:
+                        try:
+                            ledger.record_manual(
+                                row, f'{status}（{detail}）')
+                            manual_keys.add(row['会社名'])
+                            if key:
+                                manual_keys.add(key)
+                            print(f"  → 人力・架電リストへ追加: {row['会社名']}")
+                        except Exception as e:
+                            print(f'  !!! 人力リスト追加に失敗: {e}')
         browser.close()
     print('結果:', dict(counts))
     return 0
