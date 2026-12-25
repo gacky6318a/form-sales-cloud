@@ -215,6 +215,54 @@ def search_urls(query, limit=8):
     return urls
 
 
+_BROWSER = None
+
+
+def browser_search_urls(query, limit=8):
+    """実ブラウザで検索する（HTTP検索はクラウドIPで弾かれるため）。"""
+    global _BROWSER
+    from playwright.sync_api import sync_playwright
+    if _BROWSER is None:
+        pw = sync_playwright().start()
+        _BROWSER = pw.chromium.launch(headless=True)
+    page = _BROWSER.new_page(user_agent=UA, locale='ja-JP')
+    urls = []
+    engines = [
+        'https://www.bing.com/search?' + urllib.parse.urlencode(
+            {'q': query, 'setlang': 'ja'}),
+        'https://www.google.com/search?' + urllib.parse.urlencode(
+            {'q': query, 'hl': 'ja', 'num': '10'}),
+    ]
+    try:
+        for engine_url in engines:
+            try:
+                page.goto(engine_url, timeout=30000,
+                          wait_until='domcontentloaded')
+                page.wait_for_timeout(2500)
+                hrefs = page.eval_on_selector_all(
+                    'a[href]', 'els => els.map(e => e.href)')
+            except Exception:
+                continue
+            for u in hrefs:
+                u = decode_redirect(u)
+                if not u.startswith('http'):
+                    continue
+                d = domain_of(u)
+                if not d or any(x in d for x in EXCLUDE_DOMAINS):
+                    continue
+                if 'microsoft.com' in d:
+                    continue
+                if u not in urls:
+                    urls.append(u)
+                if len(urls) >= limit:
+                    break
+            if urls:
+                break
+    finally:
+        page.close()
+    return urls
+
+
 def find_form_url(base_url, page_html):
     """同一ドメインの問い合わせ／加盟フォーム候補リンクを探す。"""
     base_domain = domain_of(base_url)
@@ -276,7 +324,9 @@ def identify(company, brand):
     tried = set()
     for query in queries:
         try:
-            urls = search_urls(query)
+            urls = browser_search_urls(query)
+            if not urls:
+                urls = search_urls(query)
         except Exception as e:
             return '', '', '', f'検索失敗:{type(e).__name__}'
         print(f'  検索[{query}] {len(urls)}件: '
