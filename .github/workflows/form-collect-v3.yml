@@ -1,7 +1,7 @@
 name: form-collect-v3
 on:
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 */2 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,7 +11,7 @@ on:
       identify_limit:
         description: "1回で特定する会社数"
         type: string
-        default: "60"
+        default: "300"
 concurrency: form-collect-v3
 jobs:
   collect:
@@ -28,6 +28,6 @@ jobs:
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
         run: |
-          ARGS="--identify-limit ${{ inputs.identify_limit || '60' }}"
+          ARGS="--identify-limit ${{ inputs.identify_limit || '300' }}"
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           python app/collect_v3.py $ARGS
