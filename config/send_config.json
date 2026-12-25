@@ -3,11 +3,11 @@
   "cycle_seconds": 1500,
   "daily_limit": 1000,
   "enabled": true,
-  "end_hour": 19,
+  "end_hour": 10,
   "mail_check_after": true,
   "resend_interval_days": 14,
   "segment": "AB",
-  "start_hour": 9,
+  "start_hour": 0,
   "stop_on_attention": true,
   "weekday_only": true
 }
