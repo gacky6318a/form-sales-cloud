@@ -1,0 +1,43 @@
+# フォーム営業 v3 送信ワークフロー
+# 手動実行のみ（定期実行は結果を見てから有効化する）。
+# 秘密情報は既存Secrets: SENDER_CONFIG_JSON / COPY_A / COPY_B /
+# SHEET_WEBHOOK_URL / SHEET_TOKEN。対象リストは台帳から読むので
+# リポジトリに会社リストは置かない。
+name: form-send-v3
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true=ゲート判定だけ（送らない）"
+        type: boolean
+        default: true
+      batches:
+        description: "50社単位の繰り返し回数（3回=最大150社）"
+        type: string
+        default: "3"
+concurrency: form-send-v3
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install playwright && playwright install --with-deps chromium
+      - name: 送信（1社ごとに台帳へ即記録、記録失敗で停止）
+        env:
+          SENDER_CONFIG_JSON: ${{ secrets.SENDER_CONFIG_JSON }}
+          COPY_A: ${{ secrets.COPY_A }}
+          COPY_B: ${{ secrets.COPY_B }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python app/send_v3.py --dry-run
+          else
+            for i in $(seq 1 "${{ inputs.batches }}"); do
+              echo "=== batch $i ==="
+              python app/send_v3.py --limit 50 --allow-outside-window
+            done
+          fi
