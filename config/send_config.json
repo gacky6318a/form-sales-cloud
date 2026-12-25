@@ -1,9 +1,9 @@
 {
-  "cycle_limit": 50,
+  "cycle_limit": 1000,
   "cycle_seconds": 1500,
-  "daily_limit": 500,
-  "enabled": false,
-  "end_hour": 17,
+  "daily_limit": 1000,
+  "enabled": true,
+  "end_hour": 19,
   "mail_check_after": true,
   "resend_interval_days": 14,
   "segment": "AB",
