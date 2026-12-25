@@ -301,6 +301,26 @@ def parse_ajesthe(page_html):
     return out
 
 
+def parse_jacds(page_html):
+    """日本チェーンドラッグストア協会 正会員（HPリンク付き）。"""
+    out, seen = [], set()
+    for href, text in re.findall(r'<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>',
+                                 page_html, flags=re.S | re.I):
+        company = strip_tags(text)
+        if not company or company in seen or len(company) > 40:
+            continue
+        if 'jacds.gr.jp' in href:
+            continue
+        if not re.search(r'(株式会社|有限会社|合同会社|ホールディングス|（株）|\(株\))', company):
+            continue
+        seen.add(company)
+        out.append({'会社名': company, 'ブランド名': company,
+                    '業態分類': '小売・専門店', '店舗数': '',
+                    'セグメント': 'B', '出典': '日本チェーンドラッグストア協会',
+                    '公式URL': href})
+    return out
+
+
 SOURCES = [
     ('日本フランチャイズチェーン協会',
      'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
@@ -308,6 +328,8 @@ SOURCES = [
      parse_jja),
     ('日本エステティック協会', 'https://ajesthe.jp/about/corporate/',
      parse_ajesthe),
+    ('日本チェーンドラッグストア協会', 'https://jacds.gr.jp/member-hp/',
+     parse_jacds),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
 ]
@@ -425,7 +447,10 @@ def find_form_url(base_url, page_html):
         if href.startswith(('javascript:', 'mailto:', 'tel:', '#')):
             continue
         full = urllib.parse.urljoin(base_url, href)
-        if domain_of(full) != base_domain:
+        if domain_of(full) != base_domain and not any(
+                d in domain_of(full) for d in
+                ('form.run', 'forms.gle', 'docs.google.com', 'typeform.com',
+                 'hubspot', 'form-mailer.jp', 'ssl.form-mailer.jp')):
             continue
         hay = (full + ' ' + label).lower()
         score = 0
@@ -481,13 +506,24 @@ def identify(company, brand, known_official=''):
             page = ''
         if page:
             stores = extract_store_count(strip_tags(page))
+            if has_form(page):
+                return known_official, known_official, stores, ''
             candidates = find_form_url(known_official, page)
-            for path in ('/contact/', '/contact', '/inquiry/', '/inquiry',
-                         '/franchise/', '/fc/', '/company/', '/about/'):
+            for path in ('/contact/', '/contact', '/contact.html',
+                         '/inquiry/', '/inquiry', '/inquiry.html',
+                         '/franchise/', '/franchise.html', '/fc/', '/fc.html',
+                         '/form/', '/mailform/', '/otoiawase/', '/toiawase/',
+                         '/owner/', '/partner/', '/company/', '/about/'):
                 u = urllib.parse.urljoin(known_official, path)
                 if u not in candidates:
                     candidates.append(u)
-            for form_url in candidates:
+            tried = set()
+            queue = list(candidates)
+            while queue and len(tried) < 25:
+                form_url = queue.pop(0)
+                if form_url in tried:
+                    continue
+                tried.add(form_url)
                 try:
                     form_page = fetch(form_url)
                 except Exception:
@@ -496,6 +532,10 @@ def identify(company, brand, known_official=''):
                     stores = extract_store_count(strip_tags(form_page))
                 if has_form(form_page):
                     return known_official, form_url, stores, ''
+                # 会社概要等のページから2段目のリンクを辿る
+                for nxt in find_form_url(form_url, form_page):
+                    if nxt not in tried and nxt not in queue:
+                        queue.append(nxt)
             return known_official, '', stores, 'フォーム未発見'
     if not known_official:
         return '', '', '', '公式URLなし（検索経路は不使用）'
