@@ -321,6 +321,63 @@ def parse_jacds(page_html):
     return out
 
 
+COMPANY_RE = re.compile(r'(株式会社|有限会社|合同会社|（株）|\(株\)|ホールディングス)')
+
+
+def make_generic_parser(source_name, industry, segment='B'):
+    """協会名簿ページ汎用解析: 会社名らしい文字列＋外部リンク（公式URL）を拾う。
+    収集元は無限に増やす前提で、出典ごとに解析件数を必ず出す。"""
+    def parse(page_html):
+        out = {}
+        for href, text in re.findall(
+                r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+                page_html, flags=re.S | re.I):
+            t = strip_tags(text)
+            if COMPANY_RE.search(t) and len(t) <= 40:
+                official = href if href.startswith('http') else ''
+                if official and domain_of(official) in EXCLUDE_DOMAINS:
+                    official = ''
+                out.setdefault(t, official)
+        for row in parse_table(page_html):
+            for cell, links in row:
+                t = cell.strip()
+                if COMPANY_RE.search(t) and len(t) <= 40 and '住所' not in t:
+                    official = ''
+                    for link in links:
+                        if link.startswith('http'):
+                            official = link
+                    out.setdefault(t, official)
+        for item in re.findall(r'<li[^>]*>(.*?)</li>', page_html,
+                               flags=re.S | re.I):
+            t = strip_tags(item).split('（')[0].strip()
+            if COMPANY_RE.search(t) and len(t) <= 40:
+                out.setdefault(t, '')
+        return [{'会社名': name, 'ブランド名': name, '業態分類': industry,
+                 '店舗数': '', 'セグメント': segment, '出典': source_name,
+                 '公式URL': official}
+                for name, official in out.items()]
+    return parse
+
+
+def parse_swimming(page_html):
+    """日本スイミングクラブ協会 登録クラブ一覧（クラブ名/住所/電話）。"""
+    out, seen = [], set()
+    for row in parse_table(page_html):
+        if len(row) < 3:
+            continue
+        club = row[0][0].strip()
+        if not club or club in seen or club in ('クラブ名',) or len(club) > 40:
+            continue
+        if not re.search(r'\d{2,4}-\d{2,4}-\d{3,4}', row[3][0] if len(row) > 3 else ''):
+            continue
+        seen.add(club)
+        out.append({'会社名': club, 'ブランド名': club,
+                    '業態分類': 'フィットネス・健康', '店舗数': '',
+                    'セグメント': 'B', '出典': '日本スイミングクラブ協会',
+                    '公式URL': ''})
+    return out
+
+
 SOURCES = [
     ('日本フランチャイズチェーン協会',
      'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
@@ -330,6 +387,21 @@ SOURCES = [
      parse_ajesthe),
     ('日本チェーンドラッグストア協会', 'https://jacds.gr.jp/member-hp/',
      parse_jacds),
+    ('シルバーサービス振興会',
+     'https://www.espa.or.jp/member_introduction/member.html',
+     make_generic_parser('シルバーサービス振興会', '医療・ヘルスケア')),
+    ('日本リラクゼーション業協会', 'http://www.relaxation-net.jp/about/member',
+     make_generic_parser('日本リラクゼーション業協会', '美容・サロン')),
+    ('JBCA加盟サロン', 'https://www.jbca.jp/introduction/',
+     make_generic_parser('JBCA加盟サロン', '美容・サロン')),
+    ('全国家事代行サービス協会', 'https://kaji-japan.com/about.php',
+     make_generic_parser('全国家事代行サービス協会', '生活サービス・その他')),
+    ('全国直販流通協会', 'https://www.cyokuhankyo.ne.jp/member-new/',
+     make_generic_parser('全国直販流通協会', '小売・専門店')),
+    ('日本美容技術振興センター', 'https://jbtp.or.jp/distinations/member/',
+     make_generic_parser('日本美容技術振興センター', '美容・サロン')),
+    ('日本スイミングクラブ協会', 'https://www.sc-net.or.jp/swimmingclub/',
+     parse_swimming),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
 ]
@@ -643,7 +715,12 @@ def identify_pool(screening_rows, limit, retry_failed=False):
         if not company:
             continue
         if 'collect-v3' in row[11]:
-            attempted.add(norm_name(company))
+            retryable = (('フォーム未発見' in row[11]
+                          or '店舗数不明' in row[11])
+                         and '再試行済' not in row[11]
+                         and row[7].strip())
+            if not retryable:
+                attempted.add(norm_name(company))
         latest[norm_name(company)] = row
     pool = []
     for key, row in latest.items():
@@ -749,7 +826,8 @@ def main(argv=None):
                         '業態分類': row[3].strip(),
                         '店舗数': row[4].strip(),
                         'セグメント': row[6].strip() or 'B',
-                        '公式URL': row[7].strip()})
+                        '公式URL': row[7].strip(),
+                        '再試行': 'collect-v3' in row[11]})
     targets.sort(key=lambda t: 0 if t.get('公式URL') else 1)
     targets = targets[:args.identify_limit]
     print(f'特定対象: {len(targets)}社')
@@ -769,6 +847,8 @@ def main(argv=None):
         else:
             note = f'collect-v3特定失敗:{reason}'
             stats['未特定'] += 1
+        if t.get('再試行'):
+            note += '（再試行済）'
         results.append(screening_row(
             t['会社名'] or t['ブランド名'], t['ブランド名'],
             t['業態分類'], stores, t['セグメント'],
