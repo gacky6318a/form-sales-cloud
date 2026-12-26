@@ -40,7 +40,7 @@ FITNESS_WORDS = ('ジム', 'フィットネス', 'ヨガ', 'ピラティス', '�
                  'キック', 'サーキット', 'パーソナル', 'スポーツ', 'ゴルフ',
                  'スイミング', 'テニス', 'ダンス', 'ストレッチ')
 EXCLUDE_DOMAINS = (
-    'google.', 'bing.com', 'yahoo.co.jp', 'wikipedia.org', 'facebook.com',
+    'google.', 'bing.com', 'yahoo.co.jp', 'yimg.jp', 'wikipedia.org', 'facebook.com',
     'instagram.com', 'x.com', 'twitter.com', 'youtube.com', 'tiktok.com',
     'fc-hikaku.net', 'entre-salon.jp', 'bizresearch.net', 'fc-research.com',
     'franchise-compass.jp', 'tabelog.com', 'hotpepper.jp', 'gnavi.co.jp',
@@ -429,6 +429,8 @@ def decode_redirect(url):
 
 def search_urls(query, limit=8):
     engines = [
+        'https://search.yahoo.co.jp/search?' + urllib.parse.urlencode(
+            {'p': query}),
         'https://www.mojeek.com/search?' + urllib.parse.urlencode(
             {'q': query}),
         'https://search.brave.com/search?' + urllib.parse.urlencode(
@@ -609,8 +611,6 @@ def identify(company, brand, known_official=''):
                     if nxt not in tried and nxt not in queue:
                         queue.append(nxt)
             return known_official, '', stores, 'フォーム未発見'
-    if not known_official:
-        return '', '', '', '公式URLなし（検索経路は不使用）'
     queries = []
     if company:
         queries.append(f'{company} 公式')
@@ -619,9 +619,9 @@ def identify(company, brand, known_official=''):
     tried = set()
     for query in queries:
         try:
-            urls = browser_search_urls(query)
+            urls = search_urls(query)
             if not urls:
-                urls = search_urls(query)
+                urls = browser_search_urls(query)
         except Exception as e:
             return '', '', '', f'検索失敗:{type(e).__name__}'
         print(f'  検索[{query}] {len(urls)}件: '
@@ -716,9 +716,10 @@ def identify_pool(screening_rows, limit, retry_failed=False):
             continue
         if 'collect-v3' in row[11]:
             retryable = (('フォーム未発見' in row[11]
-                          or '店舗数不明' in row[11])
-                         and '再試行済' not in row[11]
-                         and row[7].strip())
+                          or '店舗数不明' in row[11]
+                          or '公式URLなし' in row[11]
+                          or '公式サイト未特定' in row[11])
+                         and '再試行済' not in row[11])
             if not retryable:
                 attempted.add(norm_name(company))
         latest[norm_name(company)] = row
