@@ -562,13 +562,27 @@ def extract_store_count(text):
         if 2 <= n <= 5000 and (best is None or n > best):
             best = n
     for m in re.finditer(
-            r'(?:全国|国内|直営|加盟店|店舗数|教室数)?\s*[:：]?\s*'
-            r'(\d{1,4})\s*(?:店舗|教室|校|拠点|施設)',
+            r'(?:全国|国内|直営|加盟店|店舗数|教室数|グループ|全)?\s*[:：]?\s*'
+            r'([\d,]{1,6})\s*(?:店舗|教室|校|拠点|施設|店)(?:展開|を展開|体制)?',
             text or ''):
-        n = int(m.group(1))
+        n = int(m.group(1).replace(',', ''))
         if 2 <= n <= 5000 and (best is None or n > best):
             best = n
     return str(best) if best else ''
+
+
+def search_store_count(company, brand=''):
+    """公式サイトで店舗数が取れない場合、検索結果の説明文から拾う。"""
+    for query in (f'{company} 店舗数', f'{brand or company} 全国 店舗'):
+        try:
+            page = fetch('https://search.yahoo.co.jp/search?'
+                         + urllib.parse.urlencode({'p': query}))
+        except Exception:
+            continue
+        stores = extract_store_count(strip_tags(page))
+        if stores:
+            return stores
+    return ''
 
 
 def identify(company, brand, known_official=''):
@@ -839,6 +853,8 @@ def main(argv=None):
         official, form, stores_found, reason = identify(
             t['会社名'], t['ブランド名'], t.get('公式URL', ''))
         stores = t['店舗数'] or stores_found
+        if official and form and not stores:
+            stores = search_store_count(t['会社名'], t['ブランド名'])
         if official and form and stores.isdigit() and int(stores) < 50:
             note = 'collect-v3特定成功'
             stats['送信可能'] += 1
