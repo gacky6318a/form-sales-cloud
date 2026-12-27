@@ -741,7 +741,8 @@ def identify_pool(screening_rows, limit, retry_failed=False):
                           or '公式サイト未特定' in row[11])
                          and '再試行2済' not in row[11]
                          and ('再試行済' not in row[11]
-                              or '公式サイト未特定' in row[11]))
+                              or '公式サイト未特定' in row[11]
+                              or '店舗数不明' in row[11]))
             if not retryable:
                 attempted.add(norm_name(company))
         latest[norm_name(company)] = row
@@ -751,7 +752,7 @@ def identify_pool(screening_rows, limit, retry_failed=False):
             continue
         if row[3].strip() not in ALLOWED:
             continue
-        if row[7].strip() and row[8].strip():
+        if row[7].strip() and row[8].strip() and row[4].strip():
             continue
         if row[10].strip() not in ('要確認', ''):
             continue
