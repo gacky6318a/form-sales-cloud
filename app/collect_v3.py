@@ -427,7 +427,7 @@ def decode_redirect(url):
     return url
 
 
-def search_urls(query, limit=8):
+def search_urls(query, limit=12):
     engines = [
         'https://search.yahoo.co.jp/search?' + urllib.parse.urlencode(
             {'p': query}),
@@ -625,11 +625,17 @@ def identify(company, brand, known_official=''):
                     if nxt not in tried and nxt not in queue:
                         queue.append(nxt)
             return known_official, '', stores, 'フォーム未発見'
+    core = company
+    for w in ('株式会社', '有限会社', '合同会社', '（株）', '(株)'):
+        core = core.replace(w, '')
+    core = core.strip()
     queries = []
-    if company:
-        queries.append(f'{company} 公式')
-    if brand and brand != company:
-        queries.append(f'{brand} {company} 公式'.strip())
+    for q in (f'{company} 公式サイト', f'{core} 会社概要',
+              f'{brand} 公式サイト' if brand and brand != company else '',
+              f'{brand} {core}' if brand and brand != company else '',
+              f'{core} お問い合わせ'):
+        if q.strip() and q not in queries:
+            queries.append(q)
     tried = set()
     for query in queries:
         try:
@@ -733,7 +739,9 @@ def identify_pool(screening_rows, limit, retry_failed=False):
                           or '店舗数不明' in row[11]
                           or '公式URLなし' in row[11]
                           or '公式サイト未特定' in row[11])
-                         and '再試行済' not in row[11])
+                         and '再試行2済' not in row[11]
+                         and ('再試行済' not in row[11]
+                              or '公式サイト未特定' in row[11]))
             if not retryable:
                 attempted.add(norm_name(company))
         latest[norm_name(company)] = row
@@ -865,7 +873,7 @@ def main(argv=None):
             note = f'collect-v3特定失敗:{reason}'
             stats['未特定'] += 1
         if t.get('再試行'):
-            note += '（再試行済）'
+            note += '（再試行2済）'
         results.append(screening_row(
             t['会社名'] or t['ブランド名'], t['ブランド名'],
             t['業態分類'], stores, t['セグメント'],
