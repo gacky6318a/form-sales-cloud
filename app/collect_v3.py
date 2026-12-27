@@ -795,6 +795,7 @@ def main(argv=None):
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--identify-limit', type=int, default=60)
     ap.add_argument('--retry-failed', action='store_true')
+    ap.add_argument('--shard', default='0/1')
     args = ap.parse_args(argv)
 
     webhook = os.environ.get('SHEET_WEBHOOK_URL', '')
@@ -812,7 +813,8 @@ def main(argv=None):
           f'スクリーニング{len(scr_rows) - 1}行 既知キー{len(known)}')
 
     new_candidates = []
-    for name, url, parser in SOURCES:
+    shard_i0 = int(args.shard.split('/')[0])
+    for name, url, parser in (SOURCES if shard_i0 == 0 else []):
         try:
             parsed = parser(fetch(url))
         except Exception as e:
@@ -841,7 +843,7 @@ def main(argv=None):
                         'セグメント': c['セグメント'],
                         '公式URL': c.get('公式URL', '')})
     pool = identify_pool(scr_rows,
-                         max(0, args.identify_limit - len(targets)),
+                         max(0, args.identify_limit * 12 - len(targets)),
                          args.retry_failed)
     for row in pool:
         targets.append({'会社名': row[1].strip(),
@@ -852,6 +854,13 @@ def main(argv=None):
                         '公式URL': row[7].strip(),
                         '再試行': 'collect-v3' in row[11]})
     targets.sort(key=lambda t: 0 if t.get('公式URL') else 1)
+    shard_i, shard_n = (int(x) for x in args.shard.split('/'))
+    if shard_n > 1:
+        import hashlib
+        targets = [t for t in targets
+                   if int(hashlib.md5(norm_name(t['会社名'] or t['ブランド名'])
+                                      .encode()).hexdigest(), 16)
+                   % shard_n == shard_i]
     targets = targets[:args.identify_limit]
     print(f'特定対象: {len(targets)}社')
 
