@@ -402,6 +402,10 @@ SOURCES = [
      make_generic_parser('日本美容技術振興センター', '美容・サロン')),
     ('日本スイミングクラブ協会', 'https://www.sc-net.or.jp/swimmingclub/',
      parse_swimming),
+    ('日本在宅介護協会', 'https://zaitaku-kyo.gr.jp/member-meibo/',
+     make_generic_parser('日本在宅介護協会', '医療・ヘルスケア')),
+    ('全国有料老人ホーム協会', 'https://www.yurokyo.or.jp/about/member_list',
+     make_generic_parser('全国有料老人ホーム協会', '医療・ヘルスケア')),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
 ]
