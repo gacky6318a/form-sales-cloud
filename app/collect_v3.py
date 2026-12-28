@@ -378,6 +378,70 @@ def parse_swimming(page_html):
     return out
 
 
+REVENUE_QUERIES = [
+    ('美容・サロン', '"従業員数" "店舗" 会社概要 サロン 株式会社'),
+    ('美容・サロン', '"従業員数" "店舗" 会社概要 エステ 株式会社'),
+    ('フィットネス・健康', '"従業員数" "店舗" 会社概要 フィットネス 株式会社'),
+    ('教育・スクール', '"従業員数" "教室" 会社概要 学習塾 株式会社'),
+    ('教育・スクール', '"従業員数" "教室" 会社概要 英会話 株式会社'),
+    ('医療・ヘルスケア', '"従業員数" "拠点" 会社概要 介護 株式会社'),
+    ('生活サービス・その他', '"従業員数" "店舗" 会社概要 クリーニング 株式会社'),
+    ('生活サービス・その他', '"従業員数" "店舗" 会社概要 買取 株式会社'),
+    ('小売・専門店', '"従業員数" "店舗" 会社概要 専門店 株式会社'),
+]
+
+
+def extract_revenue_oku(text):
+    """売上高◯億円 / ◯百万円 を億円単位で返す。"""
+    best = 0
+    for m in re.finditer(r'売上高?\s*[:：]?\s*約?([\d,]+(?:\.\d+)?)\s*億円',
+                         text or ''):
+        best = max(best, float(m.group(1).replace(',', '')))
+    for m in re.finditer(r'売上高?\s*[:：]?\s*約?([\d,]+)\s*百万円',
+                         text or ''):
+        best = max(best, int(m.group(1).replace(',', '')) / 100)
+    return best
+
+
+def parse_revenue_first(_page_html):
+    """年商入口: 売上高1億円以上と店舗展開が見える会社を検索で拾う。"""
+    out = {}
+    import datetime
+    start = datetime.datetime.now().hour % len(REVENUE_QUERIES)
+    queries = [REVENUE_QUERIES[(start + i) % len(REVENUE_QUERIES)]
+               for i in range(3)]
+    for industry, query in queries:
+        try:
+            urls = search_urls(query, limit=6)
+        except Exception:
+            continue
+        for url in urls:
+            try:
+                page = fetch(url)
+            except Exception:
+                continue
+            text = strip_tags(page)
+            employees = [int(x.replace(',', '')) for x in re.findall(
+                r'従業員数?\s*[:：]?\s*([\d,]+)\s*名', text)]
+            if extract_revenue_oku(text) < 1 and not (
+                    employees and max(employees) >= 30):
+                continue
+            stores = extract_store_count(text)
+            if not stores or int(stores) >= 50 or int(stores) < 2:
+                continue
+            m = re.search(r'(株式会社[^\s　、。・]{1,20}|[^\s　、。・]{1,20}株式会社)',
+                          text)
+            if not m:
+                continue
+            name = m.group(1).strip()
+            root = urllib.parse.urljoin(url, '/')
+            out.setdefault(name, {
+                '会社名': name, 'ブランド名': name, '業態分類': industry,
+                '店舗数': stores, 'セグメント': 'B',
+                '出典': '年商入口検索', '公式URL': root})
+    return list(out.values())
+
+
 SOURCES = [
     ('日本フランチャイズチェーン協会',
      'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
@@ -406,6 +470,7 @@ SOURCES = [
      make_generic_parser('日本在宅介護協会', '医療・ヘルスケア')),
     ('全国有料老人ホーム協会', 'https://www.yurokyo.or.jp/about/member_list',
      make_generic_parser('全国有料老人ホーム協会', '医療・ヘルスケア')),
+    ('年商入口検索', 'https://search.yahoo.co.jp/', parse_revenue_first),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
 ]
