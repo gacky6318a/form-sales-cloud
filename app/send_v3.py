@@ -79,6 +79,20 @@ def gate(row, pressed_keys):
             form_domain.startswith(('pref.', 'city.')) or \
             name.isdigit() or name in PREFECTURE_NAMES:
         return False, '対象外（自治体・非企業）'
+    bad_domains = ('who.int', 'baidu.com', 'cambridge.org', 'amazon.',
+                   'apple.com', 'kotobank.jp', 'benesse', 'dmm.com',
+                   'atwiki.jp', 'fc-hikaku', 'fc-mado', 'recruit',
+                   'athuman.com', 'diamond-rm', 'shigagin.com',
+                   'sapientica.com', 'gekisaka.jp', 'hairnavi.net',
+                   'web-tools.biz', 'b-merit.jp', 'maildealer.jp',
+                   'tabilapin.com', 'electroluxprofessionalgroup.com',
+                   'staygold-sg.com', 'lamb-pokemon.jp', 'snar.jp')
+    if any(b in form_domain for b in bad_domains):
+        return False, '対象外（無関係ドメイン）'
+    if any(k in name for k in ('アルビレックス', 'ヴォルターズ', 'ゼファー',
+                               'ファイヤーボンズ', 'ベルテックス',
+                               'ネオフェニックス', 'シーホース')):
+        return False, '対象外（スポーツチーム）'
     industry = (row.get('業態分類') or '').strip()
     if industry == '飲食':
         return False, '飲食（停止中）'
