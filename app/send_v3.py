@@ -59,8 +59,26 @@ def revenue_man(basis):
     return int(m.group(1).replace(',', '')) if m else None
 
 
+PREFECTURE_NAMES = {
+    '北海道', '青森', '岩手', '宮城', '秋田', '山形', '福島', '茨城', '栃木',
+    '群馬', '埼玉', '千葉', '東京', '神奈川', '新潟', '富山', '石川', '福井',
+    '山梨', '長野', '岐阜', '静岡', '愛知', '三重', '滋賀', '京都', '大阪',
+    '兵庫', '奈良', '和歌山', '鳥取', '島根', '岡山', '広島', '山口', '徳島',
+    '香川', '愛媛', '高知', '福岡', '佐賀', '長崎', '熊本', '大分', '宮崎',
+    '鹿児島', '沖縄', '立川', '八王子', '宇都宮', '神戸', '川崎', '信州',
+}
+
+
 def gate(row, pressed_keys):
     """(通過か, 除外理由) を返す。理由は1つだけ（優先順）。"""
+    name = (row.get('会社名') or '').strip()
+    form_domain = domain_of(row.get('フォームURL'))
+    official_domain = domain_of(row.get('公式URL'))
+    if form_domain.endswith(('.lg.jp', '.go.jp', '.ac.jp')) or \
+            official_domain.endswith(('.lg.jp', '.go.jp', '.ac.jp')) or \
+            form_domain.startswith(('pref.', 'city.')) or \
+            name.isdigit() or name in PREFECTURE_NAMES:
+        return False, '対象外（自治体・非企業）'
     industry = (row.get('業態分類') or '').strip()
     if industry == '飲食':
         return False, '飲食（停止中）'
