@@ -442,6 +442,56 @@ def parse_revenue_first(_page_html):
     return list(out.values())
 
 
+DISCOVER_KEYWORDS = [
+    ('美容・サロン', '美容 協会 会員一覧'),
+    ('美容・サロン', 'エステ 協会 会員名簿'),
+    ('フィットネス・健康', 'フィットネス 協会 会員一覧'),
+    ('教育・スクール', '学習塾 協会 会員一覧'),
+    ('教育・スクール', '英会話 協会 会員一覧'),
+    ('医療・ヘルスケア', '介護 協会 会員一覧'),
+    ('医療・ヘルスケア', '整骨 協会 会員一覧'),
+    ('生活サービス・その他', 'クリーニング 協会 会員一覧'),
+    ('生活サービス・その他', '家事代行 協会 会員一覧'),
+    ('生活サービス・その他', '葬祭 協会 会員一覧'),
+    ('小売・専門店', '小売 協会 会員一覧'),
+    ('小売・専門店', '専門店 協会 会員名簿'),
+    ('美容・サロン', 'ネイル 協会 会員一覧'),
+    ('フィットネス・健康', 'ヨガ 協会 会員一覧'),
+    ('教育・スクール', '音楽教室 協会 会員一覧'),
+    ('医療・ヘルスケア', 'デイサービス 協会 会員一覧'),
+    ('生活サービス・その他', 'リフォーム 協会 会員一覧'),
+    ('生活サービス・その他', 'ペット 協会 会員一覧'),
+    ('小売・専門店', 'ドラッグストア 協会 会員一覧'),
+    ('教育・スクール', '保育 協会 会員一覧'),
+]
+
+
+def parse_discover_sources(_page_html):
+    """収集元をエンドレスに増やす: 協会名簿ページを検索で発見し、
+    その場で汎用解析して候補にする。キーワードは時間で回す。"""
+    import datetime
+    out = {}
+    start = datetime.datetime.now().hour % len(DISCOVER_KEYWORDS)
+    picks = [DISCOVER_KEYWORDS[(start + i) % len(DISCOVER_KEYWORDS)]
+             for i in range(4)]
+    for industry, keyword in picks:
+        try:
+            urls = search_urls(keyword, limit=6)
+        except Exception:
+            continue
+        for url in urls:
+            if domain_of(url) in EXCLUDE_DOMAINS:
+                continue
+            try:
+                page = fetch(url)
+            except Exception:
+                continue
+            parser = make_generic_parser(f'発見:{keyword}', industry)
+            for cand in parser(page):
+                out.setdefault(cand['会社名'], cand)
+    return list(out.values())
+
+
 SOURCES = [
     ('日本フランチャイズチェーン協会',
      'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
@@ -470,6 +520,7 @@ SOURCES = [
      make_generic_parser('日本在宅介護協会', '医療・ヘルスケア')),
     ('全国有料老人ホーム協会', 'https://www.yurokyo.or.jp/about/member_list',
      make_generic_parser('全国有料老人ホーム協会', '医療・ヘルスケア')),
+    ('収集元発見', 'https://search.yahoo.co.jp/', parse_discover_sources),
     ('年商入口検索', 'https://search.yahoo.co.jp/', parse_revenue_first),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
