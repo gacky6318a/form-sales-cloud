@@ -492,6 +492,66 @@ def parse_discover_sources(_page_html):
     return list(out.values())
 
 
+DISCOVER_PATTERNS = [
+    ('{kw} 協会 会員一覧', None),
+    ('{kw} 協会 会員名簿', None),
+    ('{kw} 連合会 会員一覧', None),
+    ('{kw} チェーン 店舗数 ランキング', None),
+    ('{kw} フランチャイズ 加盟募集', 'A'),
+    ('{kw} FC加盟 本部 一覧', 'A'),
+    ('"従業員数" "店舗" 会社概要 {kw} 株式会社', None),
+    ('"売上高" "店舗" 会社概要 {kw} 株式会社', None),
+    ('{kw} 展開 株式会社 会社概要 店舗', None),
+]
+DISCOVER_INDUSTRY_KEYWORDS = [
+    ('美容・サロン', '美容室'), ('美容・サロン', 'エステ'),
+    ('美容・サロン', 'ネイルサロン'), ('美容・サロン', 'まつげサロン'),
+    ('フィットネス・健康', 'フィットネス'), ('フィットネス・健康', 'ヨガ'),
+    ('フィットネス・健康', 'ピラティス'), ('フィットネス・健康', 'スイミング'),
+    ('教育・スクール', '学習塾'), ('教育・スクール', '英会話'),
+    ('教育・スクール', '音楽教室'), ('教育・スクール', 'そろばん'),
+    ('教育・スクール', 'プログラミング教室'),
+    ('医療・ヘルスケア', '介護'), ('医療・ヘルスケア', 'デイサービス'),
+    ('医療・ヘルスケア', '整骨院'), ('医療・ヘルスケア', '歯科'),
+    ('生活サービス・その他', 'クリーニング'),
+    ('生活サービス・その他', '家事代行'), ('生活サービス・その他', '葬祭'),
+    ('生活サービス・その他', 'リフォーム'),
+    ('生活サービス・その他', '買取'), ('生活サービス・その他', 'コインランドリー'),
+    ('小売・専門店', 'ドラッグストア'), ('小売・専門店', 'ホームセンター'),
+    ('小売・専門店', 'ペットショップ'), ('小売・専門店', '酒販'),
+]
+
+
+def parse_discover_all(_page_html):
+    """あらゆる収集パターン: 協会名簿・FC募集・店舗数ランキング・
+    年商/従業員数入口を、業態キーワード×型で回して発見する。"""
+    import datetime
+    out = {}
+    combos = [(ind, kw, pat, seg) for ind, kw in DISCOVER_INDUSTRY_KEYWORDS
+              for pat, seg in DISCOVER_PATTERNS]
+    start = (datetime.datetime.now().hour * 7
+             + datetime.datetime.now().day) % len(combos)
+    picks = [combos[(start + i * 13) % len(combos)] for i in range(6)]
+    for industry, kw, pattern, segment in picks:
+        keyword = pattern.format(kw=kw)
+        try:
+            urls = search_urls(keyword, limit=6)
+        except Exception:
+            continue
+        for url in urls:
+            if domain_of(url) in EXCLUDE_DOMAINS:
+                continue
+            try:
+                page = fetch(url)
+            except Exception:
+                continue
+            parser = make_generic_parser(
+                f'発見:{keyword}', industry, segment or 'B')
+            for cand in parser(page):
+                out.setdefault(cand['会社名'], cand)
+    return list(out.values())
+
+
 SOURCES = [
     ('日本フランチャイズチェーン協会',
      'https://www.jfa-fc.or.jp/particle/38.html', parse_jfa),
@@ -520,7 +580,8 @@ SOURCES = [
      make_generic_parser('日本在宅介護協会', '医療・ヘルスケア')),
     ('全国有料老人ホーム協会', 'https://www.yurokyo.or.jp/about/member_list',
      make_generic_parser('全国有料老人ホーム協会', '医療・ヘルスケア')),
-    ('収集元発見', 'https://search.yahoo.co.jp/', parse_discover_sources),
+    ('収集元発見', 'https://search.yahoo.co.jp/', parse_discover_all),
+    ('収集元発見2', 'https://search.yahoo.co.jp/', parse_discover_sources),
     ('年商入口検索', 'https://search.yahoo.co.jp/', parse_revenue_first),
     ('ビズリサーチFC一覧', 'https://bizresearch.net/blog/article/120',
      parse_bizresearch),
