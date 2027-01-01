@@ -766,6 +766,28 @@ def search_store_count(company, brand=''):
     return ''
 
 
+def count_store_list(official):
+    """店舗一覧ページのリンク数を数えて店舗数にする。"""
+    for path in ('/shop/', '/shops/', '/store/', '/stores/', '/tenpo/',
+                 '/branch/', '/office/', '/salon/', '/school/',
+                 '/locations/', '/access/'):
+        url = urllib.parse.urljoin(official, path)
+        try:
+            page = fetch(url)
+        except Exception:
+            continue
+        names = set()
+        for href, text in re.findall(
+                r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', page,
+                flags=re.S | re.I):
+            t = strip_tags(text)
+            if re.search(r'(店|校|教室|院|園|拠点|サロン)$', t) and len(t) <= 30:
+                names.add(t)
+        if 2 <= len(names) < 50:
+            return str(len(names))
+    return ''
+
+
 def identify(company, brand, known_official=''):
     """(公式URL, フォームURL, 店舗数補完, 理由) を返す。"""
     if known_official:
@@ -920,7 +942,7 @@ def identify_pool(screening_rows, limit, retry_failed=False):
                           or '店舗数不明' in row[11]
                           or '公式URLなし' in row[11]
                           or '公式サイト未特定' in row[11])
-                         and '再試行2済' not in row[11]
+                         and ('再試行2済' not in row[11] or '店舗数不明' in row[11])
                          and ('再試行済' not in row[11]
                               or '公式サイト未特定' in row[11]
                               or '店舗数不明' in row[11]))
@@ -1054,6 +1076,8 @@ def main(argv=None):
         stores = t['店舗数'] or stores_found
         if official and form and not stores:
             stores = search_store_count(t['会社名'], t['ブランド名'])
+        if official and form and not stores:
+            stores = count_store_list(official)
         if official and form and stores.isdigit() and int(stores) < 50:
             note = 'collect-v3特定成功'
             stats['送信可能'] += 1
